@@ -1,0 +1,1073 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CBT模試プレイヤー</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f3f5f7;
+    --panel: #fff;
+    --text: #1d2733;
+    --muted: #667382;
+    --line: #d7dee6;
+    --accent: #1769aa;
+    --accent-dark: #0f4f82;
+    --accent-soft: #e8f2fa;
+    --ok: #16794c;
+    --ok-soft: #e7f5ee;
+    --ng: #b3261e;
+    --ng-soft: #fdecea;
+    --warn: #9a6700;
+    --warn-soft: #fff4d6;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+    line-height: 1.55;
+  }
+  button, input { font: inherit; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .45; }
+  .hidden { display: none !important; }
+
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(255,255,255,.96);
+    border-bottom: 1px solid var(--line);
+  }
+  .header-inner {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 10px 18px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .brand { font-weight: 800; white-space: nowrap; }
+  #examTitle {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: .94rem;
+  }
+  #timer {
+    min-width: 7.5em;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-weight: 800;
+  }
+  #timer.urgent { color: var(--ng); }
+
+  main { max-width: 1240px; margin: 0 auto; padding: 24px 18px 48px; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: 0 2px 10px rgba(25, 42, 60, .05);
+  }
+  .loader {
+    max-width: 760px;
+    margin: 7vh auto 0;
+    padding: 34px;
+    text-align: center;
+  }
+  .loader h1 { margin: 0 0 10px; font-size: clamp(1.7rem, 5vw, 2.4rem); }
+  .loader p { color: var(--muted); }
+  .drop-zone {
+    margin: 26px 0 18px;
+    padding: 34px 20px;
+    border: 2px dashed #a9bccd;
+    border-radius: var(--radius);
+    background: #f8fbfd;
+  }
+  body.dragging .drop-zone { border-color: var(--accent); background: var(--accent-soft); }
+  .primary, .secondary, .danger {
+    border-radius: 10px;
+    padding: 11px 18px;
+    font-weight: 750;
+    border: 1px solid transparent;
+  }
+  .primary { background: var(--accent); color: #fff; }
+  .primary:hover:not(:disabled) { background: var(--accent-dark); }
+  .secondary { background: #fff; color: var(--text); border-color: var(--line); }
+  .secondary:hover:not(:disabled) { background: #f5f8fb; }
+  .danger { background: #fff; color: var(--ng); border-color: #e2aaa6; }
+  .danger:hover:not(:disabled) { background: var(--ng-soft); }
+  .small { font-size: .9rem; color: var(--muted); }
+  #loadError {
+    margin-top: 18px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--ng-soft);
+    color: var(--ng);
+    text-align: left;
+    white-space: pre-wrap;
+  }
+
+  .exam-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 18px;
+    align-items: start;
+  }
+  .question-panel { padding: 20px; }
+  .question-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .question-head h2 { margin: 0; font-size: 1.35rem; }
+  .field-badge {
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-dark);
+    font-size: .88rem;
+    font-weight: 700;
+  }
+  .spacer { flex: 1; }
+  #flagButton[aria-pressed="true"] {
+    background: var(--warn-soft);
+    border-color: #e4c56d;
+    color: #6f4b00;
+  }
+  .review-banner {
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .image-wrap {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fff;
+    overflow: auto;
+    text-align: center;
+  }
+  #questionImage {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+  .image-missing { padding: 48px 20px; color: var(--ng); }
+  .answer-area { margin-top: 18px; }
+  .answer-label { font-weight: 800; margin-bottom: 10px; }
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .choice {
+    min-height: 58px;
+    padding: 12px;
+    border: 2px solid var(--line);
+    border-radius: 12px;
+    background: #fff;
+    font-size: 1.25rem;
+    font-weight: 800;
+  }
+  .choice:hover:not(:disabled) { border-color: var(--accent); background: #f7fbfe; }
+  .choice.selected { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
+  .choice.correct { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+  .choice.wrong { border-color: var(--ng); background: var(--ng-soft); color: var(--ng); }
+  .sub-question {
+    display: grid;
+    grid-template-columns: 3.2em minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  .sub-question:first-of-type { border-top: 0; }
+  .sub-name { font-size: 1.15rem; font-weight: 850; text-align: center; }
+  .sub-choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
+    gap: 8px;
+  }
+  .sub-choices .choice { min-height: 50px; font-size: 1.1rem; }
+  .no-answer {
+    padding: 16px;
+    border-radius: 10px;
+    background: #f5f7f9;
+    color: var(--muted);
+  }
+  .feedback { margin-top: 14px; font-weight: 800; }
+  .feedback.ok { color: var(--ok); }
+  .feedback.ng { color: var(--ng); }
+  .nav-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 20px;
+  }
+  .nav-row .primary, .nav-row .secondary { flex: 1; }
+
+  .side-panel { padding: 18px; position: sticky; top: 76px; }
+  .side-panel h2 { margin: 0 0 6px; font-size: 1.05rem; }
+  .progress { color: var(--muted); font-size: .92rem; margin-bottom: 14px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .grid button {
+    position: relative;
+    min-height: 42px;
+    padding: 4px 2px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: #fff;
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+  }
+  .grid button.answered { background: var(--accent-soft); border-color: #9fc3df; color: var(--accent-dark); }
+  .grid button.partial { background: #fff8e6; border-color: #e4c56d; }
+  .grid button.current { outline: 3px solid var(--accent); outline-offset: 1px; }
+  .grid button.flagged::after {
+    content: "⚑";
+    position: absolute;
+    top: 0;
+    right: 3px;
+    color: var(--warn);
+    font-size: .72rem;
+  }
+  .grid button.result-ok { background: var(--ok-soft); border-color: #8fc7aa; color: var(--ok); }
+  .grid button.result-partial { background: var(--warn-soft); border-color: #e4c56d; color: #6f4b00; }
+  .grid button.result-ng { background: var(--ng-soft); border-color: #e2aaa6; color: var(--ng); }
+  .legend { margin-top: 14px; color: var(--muted); font-size: .86rem; }
+  .legend span { display: inline-block; margin: 2px 10px 2px 0; }
+  .swatch {
+    display: inline-block;
+    width: .9em;
+    height: .9em;
+    margin-right: .3em;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    vertical-align: -.08em;
+    background: #fff;
+  }
+  .swatch.answered { background: var(--accent-soft); }
+  .side-actions { display: grid; gap: 9px; margin-top: 18px; }
+
+  .result-panel { padding: 26px; }
+  .result-panel h1 { margin: 0 0 4px; font-size: 1.8rem; }
+  .score-row {
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin: 22px 0;
+  }
+  .score-card {
+    flex: 1 1 180px;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: #fbfcfd;
+  }
+  .score-card .label { color: var(--muted); font-size: .9rem; font-weight: 700; }
+  .score-card .value { font-size: 2rem; font-weight: 900; line-height: 1.25; }
+  .pass { color: var(--ok); }
+  .fail { color: var(--ng); }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 24px; }
+  th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; }
+  th { color: var(--muted); font-size: .9rem; }
+  .result-list { display: grid; gap: 8px; }
+  .result-item {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 5.5em 4em minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: #fff;
+    text-align: left;
+  }
+  .result-item:hover { background: #f7fbfe; border-color: #a9c6dc; }
+  .status { font-weight: 900; }
+  .status.ok { color: var(--ok); }
+  .status.partial { color: var(--warn); }
+  .status.ng { color: var(--ng); }
+  .result-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 24px; }
+
+  @media (max-width: 860px) {
+    main { padding: 14px 10px 36px; }
+    .header-inner { padding: 9px 10px; gap: 9px; }
+    .brand { font-size: .92rem; }
+    #timer { min-width: auto; font-size: .9rem; }
+    .loader { margin-top: 2vh; padding: 24px 18px; }
+    .exam-layout { grid-template-columns: minmax(0, 1fr); }
+    .question-panel, .side-panel, .result-panel { padding: 16px; }
+    .side-panel { position: static; order: 2; }
+    .grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+    .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sub-question { grid-template-columns: 2.4em minmax(0, 1fr); }
+    .result-item { grid-template-columns: 4.8em 3.4em minmax(0, 1fr); }
+    .result-item .field-cell { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="header-inner">
+    <div class="brand">CBT模試プレイヤー</div>
+    <div id="examTitle"></div>
+    <div id="timer" aria-live="off"></div>
+  </div>
+</header>
+
+<main>
+  <section id="loader" class="panel loader">
+    <h1>模試データフォルダを選んでください</h1>
+    <p>pdf_cbt.pyで変換した出力フォルダ（<code>questions.json</code>と<code>images</code>フォルダが入っているもの）を選ぶと、すぐに模試が始まります。</p>
+    <div class="drop-zone" id="dropZone">
+      <p><strong>ここにフォルダをドラッグ＆ドロップ</strong></p>
+      <p class="small">または下のボタンから選んでください</p>
+      <button class="primary" id="chooseFolder" type="button">フォルダを選ぶ</button>
+      <input id="folderInput" type="file" webkitdirectory directory multiple hidden>
+    </div>
+    <p class="small">データはこのブラウザの中だけで読みます。どこにも送信されません。</p>
+    <div id="loadError" class="hidden" role="alert"></div>
+  </section>
+
+  <section id="exam" class="exam-layout hidden">
+    <div class="panel question-panel">
+      <div id="reviewBanner" class="review-banner hidden">
+        <strong>採点後の確認中</strong>
+        <span class="small">選択した答えと正解を表示しています。</span>
+        <span class="spacer"></span>
+        <button class="secondary" id="backToResult" type="button">採点結果に戻る</button>
+      </div>
+      <div class="question-head">
+        <h2 id="questionLabel">問1</h2>
+        <span id="fieldBadge" class="field-badge hidden"></span>
+        <span class="spacer"></span>
+        <button class="secondary" id="flagButton" type="button" aria-pressed="false">⚑ 見直し</button>
+      </div>
+      <div class="image-wrap">
+        <img id="questionImage" alt="問題画像">
+        <div id="imageMissing" class="image-missing hidden">問題画像が見つかりませんでした。</div>
+      </div>
+      <div class="answer-area">
+        <div class="answer-label" id="answerLabel">答えを選んでください</div>
+        <div id="answerArea"></div>
+        <div id="feedback" class="feedback hidden"></div>
+      </div>
+      <div class="nav-row">
+        <button class="secondary" id="prevButton" type="button">← 前へ</button>
+        <button class="primary" id="nextButton" type="button">次へ →</button>
+      </div>
+    </div>
+
+    <aside class="panel side-panel">
+      <h2>問題一覧</h2>
+      <div class="progress" id="progress"></div>
+      <div class="grid" id="questionGrid"></div>
+      <div class="legend">
+        <span><i class="swatch"></i>未回答</span>
+        <span><i class="swatch answered"></i>回答済み</span>
+        <span>⚑ 見直し</span>
+      </div>
+      <div class="side-actions">
+        <button class="primary" id="finishButton" type="button">終了して採点する</button>
+        <button class="secondary" id="changeFolderButton" type="button">別のフォルダを開く</button>
+      </div>
+      <p class="small" id="sourceText"></p>
+    </aside>
+  </section>
+
+  <section id="result" class="panel result-panel hidden">
+    <h1>採点結果</h1>
+    <div class="small" id="resultTitle"></div>
+    <div class="score-row" id="scoreRow"></div>
+    <div id="fieldResults"></div>
+    <h2>問題ごとの結果</h2>
+    <p class="small">問題を押すと、画像と正解を確認できます。</p>
+    <div class="result-list" id="resultList"></div>
+    <div class="result-actions">
+      <button class="primary" id="retryButton" type="button">もう一度解く</button>
+      <button class="secondary" id="resultChangeFolderButton" type="button">別のフォルダを開く</button>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const loader = $('loader');
+  const examSection = $('exam');
+  const resultSection = $('result');
+  const folderInput = $('folderInput');
+  const loadError = $('loadError');
+
+  let data = null;
+  let questions = [];
+  let fileMap = new Map();
+  let imageUrls = new Map();
+  let answers = [];
+  let flags = new Set();
+  let current = 0;
+  let finished = false;
+  let startedAt = null;
+  let deadline = null;
+  let timerId = null;
+  let choiceUniverse = { kana: 4, digit: 4, alpha: 4, subDigit: 4, subKana: 4 };
+
+  const KANA = ['ア', 'イ', 'ウ', 'エ', 'オ', 'カ', 'キ', 'ク'];
+  const HALF_KANA = ['ｱ', 'ｲ', 'ｳ', 'ｴ', 'ｵ', 'ｶ', 'ｷ', 'ｸ'];
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  function normalizePath(path) {
+    return String(path || '')
+      .replace(/\\/g, '/')
+      .replace(/^\.\//, '')
+      .replace(/^\/+/, '')
+      .replace(/\/+/g, '/');
+  }
+
+  function dirname(path) {
+    const i = path.lastIndexOf('/');
+    return i >= 0 ? path.slice(0, i) : '';
+  }
+
+  function basename(path) {
+    const i = path.lastIndexOf('/');
+    return i >= 0 ? path.slice(i + 1) : path;
+  }
+
+  function showError(message) {
+    loadError.textContent = message;
+    loadError.classList.remove('hidden');
+  }
+
+  function clearError() {
+    loadError.textContent = '';
+    loadError.classList.add('hidden');
+  }
+
+  async function entriesFromDataTransfer(dataTransfer) {
+    const items = [...(dataTransfer.items || [])];
+    const entries = items
+      .map(item => item.webkitGetAsEntry && item.webkitGetAsEntry())
+      .filter(Boolean);
+    if (!entries.length) {
+      return [...dataTransfer.files].map(file => ({ file, path: file.webkitRelativePath || file.name }));
+    }
+    const out = [];
+    async function walk(entry) {
+      if (entry.isFile) {
+        const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+        out.push({ file, path: normalizePath(entry.fullPath || file.name) });
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        while (true) {
+          const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+          if (!batch.length) break;
+          for (const child of batch) await walk(child);
+        }
+      }
+    }
+    for (const entry of entries) await walk(entry);
+    return out;
+  }
+
+  function computeChoiceUniverse() {
+    choiceUniverse = { kana: 4, digit: 4, alpha: 4, subDigit: 4, subKana: 4 };
+    for (const q of questions) {
+      const values = Array.isArray(q.answer)
+        ? q.answer.map(item => String(item.answer ?? ''))
+        : [String(q.answer ?? '')];
+      for (const value of values) {
+        const kanaIndex = Math.max(KANA.indexOf(value), HALF_KANA.indexOf(value));
+        if (kanaIndex >= 0) {
+          if (Array.isArray(q.answer)) choiceUniverse.subKana = Math.max(choiceUniverse.subKana, kanaIndex + 1);
+          else choiceUniverse.kana = Math.max(choiceUniverse.kana, kanaIndex + 1);
+        }
+        if (/^\d+$/.test(value)) {
+          const n = Number(value);
+          if (Array.isArray(q.answer)) choiceUniverse.subDigit = Math.max(choiceUniverse.subDigit, n);
+          else choiceUniverse.digit = Math.max(choiceUniverse.digit, n);
+        }
+        if (/^[A-Z]$/.test(value)) {
+          choiceUniverse.alpha = Math.max(choiceUniverse.alpha, value.charCodeAt(0) - 64);
+        }
+      }
+    }
+  }
+
+  function choicesFor(answer, isSub = false) {
+    const value = String(answer ?? '');
+    if (KANA.includes(value) || HALF_KANA.includes(value)) {
+      const count = isSub ? choiceUniverse.subKana : choiceUniverse.kana;
+      return KANA.slice(0, Math.max(4, count));
+    }
+    if (/^\d+$/.test(value)) {
+      const count = isSub ? choiceUniverse.subDigit : choiceUniverse.digit;
+      return Array.from({ length: Math.max(4, count) }, (_, i) => String(i + 1));
+    }
+    if (/^[A-Z]$/.test(value)) {
+      return Array.from({ length: Math.max(4, choiceUniverse.alpha) }, (_, i) => String.fromCharCode(65 + i));
+    }
+    const unique = [...new Set(questions
+      .map(q => Array.isArray(q.answer) ? null : q.answer)
+      .filter(v => v !== undefined && v !== null && v !== '')
+      .map(String))];
+    return unique.length ? unique : ['ア', 'イ', 'ウ', 'エ'];
+  }
+
+  async function loadEntries(entries) {
+    clearError();
+    const normalized = entries
+      .filter(entry => entry && entry.file)
+      .map(entry => ({ file: entry.file, path: normalizePath(entry.path || entry.file.webkitRelativePath || entry.file.name) }));
+    const candidates = normalized
+      .filter(entry => basename(entry.path).toLowerCase() === 'questions.json')
+      .sort((a, b) => a.path.split('/').length - b.path.split('/').length || a.path.localeCompare(b.path));
+    if (!candidates.length) {
+      throw new Error('questions.jsonが見つかりませんでした。変換した出力フォルダを選んでください。');
+    }
+
+    const jsonEntry = candidates[0];
+    const root = dirname(jsonEntry.path);
+    const nextFileMap = new Map();
+    for (const entry of normalized) {
+      let rel = entry.path;
+      if (root) {
+        if (rel === root) continue;
+        if (!rel.startsWith(root + '/')) continue;
+        rel = rel.slice(root.length + 1);
+      }
+      if (rel) nextFileMap.set(rel, entry.file);
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(await jsonEntry.file.text());
+    } catch (error) {
+      throw new Error('questions.jsonを読めませんでした。ファイルが壊れていないか確認してください。');
+    }
+    if (!parsed || !Array.isArray(parsed.questions) || !parsed.questions.length) {
+      throw new Error('questions.jsonに問題が入っていませんでした。');
+    }
+
+    for (const url of imageUrls.values()) URL.revokeObjectURL(url);
+    imageUrls = new Map();
+    fileMap = nextFileMap;
+    data = parsed;
+    questions = [...parsed.questions].sort((a, b) => Number(a.q || 0) - Number(b.q || 0));
+    computeChoiceUniverse();
+    resetExam();
+  }
+
+  function resetExam() {
+    answers = questions.map(q => Array.isArray(q.answer) ? {} : null);
+    flags = new Set();
+    current = 0;
+    finished = false;
+    startedAt = Date.now();
+    const minutes = Number(data?.exam?.full?.minutes);
+    deadline = Number.isFinite(minutes) && minutes > 0 ? startedAt + minutes * 60 * 1000 : null;
+    loader.classList.add('hidden');
+    resultSection.classList.add('hidden');
+    examSection.classList.remove('hidden');
+    startTimer();
+    $('examTitle').textContent = data?.exam?.title || '模試';
+    $('sourceText').textContent = data?.exam?.source ? `出典：${data.exam.source}` : '';
+    renderQuestion();
+    renderGrid();
+    window.scrollTo({ top: 0 });
+  }
+
+  function formatDuration(ms) {
+    const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(totalSeconds / 3600);
+    const m = Math.floor((totalSeconds % 3600) / 60);
+    const s = totalSeconds % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function updateTimer() {
+    const timer = $('timer');
+    if (!startedAt || loader.classList.contains('hidden') === false) {
+      timer.textContent = '';
+      return;
+    }
+    if (deadline) {
+      const remain = deadline - Date.now();
+      timer.textContent = finished ? '終了' : `残り ${formatDuration(remain)}`;
+      timer.classList.toggle('urgent', !finished && remain <= 5 * 60 * 1000);
+      if (!finished && remain <= 0) finishExam(true);
+    } else {
+      timer.textContent = finished ? '終了' : `経過 ${formatDuration(Date.now() - startedAt)}`;
+      timer.classList.remove('urgent');
+    }
+  }
+
+  function startTimer() {
+    if (timerId) clearInterval(timerId);
+    updateTimer();
+    timerId = setInterval(updateTimer, 500);
+  }
+
+  function imageFileFor(question) {
+    const wanted = normalizePath(question.img || '');
+    if (fileMap.has(wanted)) return fileMap.get(wanted);
+    const base = basename(wanted).toLowerCase();
+    for (const [path, file] of fileMap) {
+      if (basename(path).toLowerCase() === base) return file;
+    }
+    return null;
+  }
+
+  function answerState(index) {
+    const q = questions[index];
+    if (!q || q.answer === undefined || q.answer === null) return 'ungraded';
+    if (Array.isArray(q.answer)) {
+      const selected = answers[index] || {};
+      const count = q.answer.filter(item => selected[item.sub] !== undefined && selected[item.sub] !== null && selected[item.sub] !== '').length;
+      if (count === 0) return 'unanswered';
+      return count === q.answer.length ? 'answered' : 'partial';
+    }
+    return answers[index] ? 'answered' : 'unanswered';
+  }
+
+  function gradeQuestion(index) {
+    const q = questions[index];
+    if (!q || q.answer === undefined || q.answer === null) {
+      return { status: 'ungraded', correct: 0, total: 0, answered: 0 };
+    }
+    if (Array.isArray(q.answer)) {
+      const selected = answers[index] || {};
+      let correct = 0;
+      let answered = 0;
+      for (const item of q.answer) {
+        const value = selected[item.sub];
+        if (value !== undefined && value !== null && value !== '') answered++;
+        if (String(value ?? '') === String(item.answer)) correct++;
+      }
+      const status = answered === 0 ? 'unanswered'
+        : correct === q.answer.length ? 'ok'
+        : correct > 0 ? 'partial' : 'ng';
+      return { status, correct, total: q.answer.length, answered };
+    }
+    const selected = answers[index];
+    const isCorrect = String(selected ?? '') === String(q.answer);
+    return {
+      status: !selected ? 'unanswered' : isCorrect ? 'ok' : 'ng',
+      correct: isCorrect ? 1 : 0,
+      total: 1,
+      answered: selected ? 1 : 0
+    };
+  }
+
+  function correctText(question) {
+    if (Array.isArray(question.answer)) {
+      return question.answer.map(item => `${item.sub}：${item.answer}`).join('　');
+    }
+    return String(question.answer ?? '—');
+  }
+
+  function selectedText(index) {
+    const q = questions[index];
+    if (Array.isArray(q.answer)) {
+      const selected = answers[index] || {};
+      const parts = q.answer.map(item => `${item.sub}：${selected[item.sub] ?? '未回答'}`);
+      return parts.join('　');
+    }
+    return answers[index] || '未回答';
+  }
+
+  function makeChoiceButton(value, selected, correctAnswer) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'choice';
+    button.textContent = value;
+    button.setAttribute('aria-pressed', String(selected === value));
+    if (selected === value) button.classList.add('selected');
+    if (finished) {
+      button.disabled = true;
+      if (String(correctAnswer) === value) button.classList.add('correct');
+      else if (selected === value) button.classList.add('wrong');
+    }
+    return button;
+  }
+
+  function renderAnswerArea() {
+    const q = questions[current];
+    const area = $('answerArea');
+    const feedback = $('feedback');
+    area.innerHTML = '';
+    feedback.className = 'feedback hidden';
+    feedback.textContent = '';
+
+    if (q.answer === undefined || q.answer === null) {
+      $('answerLabel').textContent = 'この問題は採点対象外です';
+      const div = document.createElement('div');
+      div.className = 'no-answer';
+      div.textContent = '正解データがないため、選択肢は表示されません。問題を確認して、必要なら見直しフラグを付けて次へ進んでください。';
+      area.appendChild(div);
+      return;
+    }
+
+    if (Array.isArray(q.answer)) {
+      $('answerLabel').textContent = '小問ごとに答えを選んでください';
+      for (const item of q.answer) {
+        const row = document.createElement('div');
+        row.className = 'sub-question';
+        const name = document.createElement('div');
+        name.className = 'sub-name';
+        name.textContent = item.sub;
+        const choices = document.createElement('div');
+        choices.className = 'sub-choices';
+        const selected = answers[current]?.[item.sub] ?? null;
+        for (const value of choicesFor(item.answer, true)) {
+          const button = makeChoiceButton(value, selected, item.answer);
+          button.addEventListener('click', () => {
+            if (finished) return;
+            answers[current] = { ...(answers[current] || {}), [item.sub]: value };
+            renderAnswerArea();
+            renderGrid();
+          });
+          choices.appendChild(button);
+        }
+        row.append(name, choices);
+        area.appendChild(row);
+      }
+    } else {
+      $('answerLabel').textContent = '答えを選んでください';
+      const choices = document.createElement('div');
+      choices.className = 'choices';
+      for (const value of choicesFor(q.answer)) {
+        const button = makeChoiceButton(value, answers[current], q.answer);
+        button.addEventListener('click', () => {
+          if (finished) return;
+          answers[current] = value;
+          renderAnswerArea();
+          renderGrid();
+        });
+        choices.appendChild(button);
+      }
+      area.appendChild(choices);
+    }
+
+    if (finished) {
+      const grade = gradeQuestion(current);
+      feedback.classList.remove('hidden');
+      if (grade.status === 'ok') {
+        feedback.classList.add('ok');
+        feedback.textContent = `○ 正解です。正解：${correctText(q)}`;
+      } else if (grade.status === 'partial') {
+        feedback.classList.add('ng');
+        feedback.textContent = `△ 一部正解（${grade.correct}/${grade.total}）。あなたの答え：${selectedText(current)}／正解：${correctText(q)}`;
+      } else if (grade.status === 'unanswered') {
+        feedback.classList.add('ng');
+        feedback.textContent = `未回答です。正解：${correctText(q)}`;
+      } else {
+        feedback.classList.add('ng');
+        feedback.textContent = `× 不正解です。あなたの答え：${selectedText(current)}／正解：${correctText(q)}`;
+      }
+    }
+  }
+
+  function renderQuestion() {
+    const q = questions[current];
+    if (!q) return;
+    $('questionLabel').textContent = `問${q.q ?? current + 1} / ${questions.length}問`;
+    const fieldName = q.fieldName || q.field || '';
+    $('fieldBadge').textContent = fieldName;
+    $('fieldBadge').classList.toggle('hidden', !fieldName);
+    $('reviewBanner').classList.toggle('hidden', !finished);
+    const flagButton = $('flagButton');
+    flagButton.setAttribute('aria-pressed', String(flags.has(current)));
+    flagButton.disabled = finished;
+
+    const img = $('questionImage');
+    const missing = $('imageMissing');
+    const file = imageFileFor(q);
+    if (file) {
+      let url = imageUrls.get(current);
+      if (!url) {
+        url = URL.createObjectURL(file);
+        imageUrls.set(current, url);
+      }
+      img.src = url;
+      img.alt = `問${q.q ?? current + 1}の問題画像`;
+      img.classList.remove('hidden');
+      missing.classList.add('hidden');
+    } else {
+      img.removeAttribute('src');
+      img.classList.add('hidden');
+      missing.classList.remove('hidden');
+    }
+
+    $('prevButton').disabled = current === 0;
+    $('nextButton').disabled = current === questions.length - 1;
+    $('finishButton').disabled = finished;
+    renderAnswerArea();
+    renderGrid();
+  }
+
+  function renderGrid() {
+    const grid = $('questionGrid');
+    grid.innerHTML = '';
+    let fullyAnswered = 0;
+    let partiallyAnswered = 0;
+    questions.forEach((q, index) => {
+      const state = answerState(index);
+      if (state === 'answered') fullyAnswered++;
+      if (state === 'partial') partiallyAnswered++;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = q.q ?? index + 1;
+      button.title = `問${q.q ?? index + 1}`;
+      if (index === current && !resultSection.classList.contains('hidden') === false) button.classList.add('current');
+      if (index === current && examSection.classList.contains('hidden') === false) button.classList.add('current');
+      if (flags.has(index)) button.classList.add('flagged');
+      if (finished) {
+        const grade = gradeQuestion(index);
+        if (grade.status === 'ok') button.classList.add('result-ok');
+        else if (grade.status === 'partial') button.classList.add('result-partial');
+        else if (grade.status === 'ng' || grade.status === 'unanswered') button.classList.add('result-ng');
+      } else if (state === 'answered') {
+        button.classList.add('answered');
+      } else if (state === 'partial') {
+        button.classList.add('partial');
+      }
+      button.addEventListener('click', () => {
+        current = index;
+        resultSection.classList.add('hidden');
+        examSection.classList.remove('hidden');
+        renderQuestion();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      grid.appendChild(button);
+    });
+    const partialText = partiallyAnswered ? `・一部回答 ${partiallyAnswered}問` : '';
+    $('progress').textContent = `回答済み ${fullyAnswered}/${questions.length}問${partialText}・見直し ${flags.size}問`;
+  }
+
+  function finishExam(timeUp = false) {
+    if (finished || !questions.length) return;
+    if (!timeUp) {
+      const unanswered = questions.filter((_, i) => answerState(i) === 'unanswered').length;
+      const partial = questions.filter((_, i) => answerState(i) === 'partial').length;
+      const notes = [];
+      if (unanswered) notes.push(`未回答が${unanswered}問`);
+      if (partial) notes.push(`一部だけ回答した問題が${partial}問`);
+      if (flags.size) notes.push(`見直しフラグが${flags.size}問`);
+      const message = notes.length
+        ? `${notes.join('、')}あります。このまま終了して採点しますか？`
+        : '終了して採点しますか？';
+      if (!window.confirm(message)) return;
+    }
+    finished = true;
+    updateTimer();
+    renderResult();
+    examSection.classList.add('hidden');
+    resultSection.classList.remove('hidden');
+    window.scrollTo({ top: 0 });
+    if (timeUp) window.alert('制限時間になりました。採点結果を表示します。');
+  }
+
+  function renderResult() {
+    const grades = questions.map((_, i) => gradeQuestion(i));
+    const totalUnits = grades.reduce((sum, g) => sum + g.total, 0);
+    const correctUnits = grades.reduce((sum, g) => sum + g.correct, 0);
+    const percent = totalUnits ? (correctUnits / totalUnits) * 100 : null;
+    const passScore = Number(data?.exam?.full?.passScore);
+    const hasPassScore = Number.isFinite(passScore) && percent !== null;
+    const passed = hasPassScore ? percent >= passScore : null;
+    const elapsed = startedAt ? Date.now() - startedAt : 0;
+
+    $('resultTitle').textContent = data?.exam?.title || '模試';
+    const cards = [
+      ['得点（100点換算）', percent === null ? '採点対象なし' : `${formatPercent(percent)}点`],
+      ['正答数', totalUnits ? `${correctUnits} / ${totalUnits}` : '—'],
+      ['所要時間', formatDuration(elapsed)]
+    ];
+    if (hasPassScore) {
+      cards.push(['合否', `<span class="${passed ? 'pass' : 'fail'}">${passed ? '合格' : '不合格'}</span><div class="small">合格ライン ${escapeHtml(passScore)}点</div>`]);
+    }
+    $('scoreRow').innerHTML = cards.map(([label, value]) => `
+      <div class="score-card">
+        <div class="label">${escapeHtml(label)}</div>
+        <div class="value">${value}</div>
+      </div>`).join('');
+
+    const fields = new Map();
+    questions.forEach((q, i) => {
+      const fieldName = q.fieldName || q.field;
+      if (!fieldName || grades[i].total === 0) return;
+      const currentField = fields.get(fieldName) || { correct: 0, total: 0 };
+      currentField.correct += grades[i].correct;
+      currentField.total += grades[i].total;
+      fields.set(fieldName, currentField);
+    });
+    if (fields.size) {
+      const rows = [...fields.entries()].map(([name, value]) => `
+        <tr>
+          <td>${escapeHtml(name)}</td>
+          <td>${value.correct} / ${value.total}</td>
+          <td>${formatPercent((value.correct / value.total) * 100)}%</td>
+        </tr>`).join('');
+      $('fieldResults').innerHTML = `
+        <h2>分野別正答率</h2>
+        <table>
+          <thead><tr><th>分野</th><th>正答数</th><th>正答率</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>`;
+    } else {
+      $('fieldResults').innerHTML = '';
+    }
+
+    const list = $('resultList');
+    list.innerHTML = '';
+    questions.forEach((q, i) => {
+      const grade = grades[i];
+      const statusMap = {
+        ok: ['○', 'ok', '正解'],
+        partial: ['△', 'partial', `一部正解 ${grade.correct}/${grade.total}`],
+        ng: ['×', 'ng', '不正解'],
+        unanswered: ['—', 'ng', '未回答'],
+        ungraded: ['—', '', '採点対象外']
+      };
+      const [mark, className, label] = statusMap[grade.status];
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'result-item';
+      button.innerHTML = `
+        <strong>問${escapeHtml(q.q ?? i + 1)}</strong>
+        <span class="status ${className}">${mark}</span>
+        <span>${escapeHtml(label)}<span class="small">　あなたの答え：${escapeHtml(selectedText(i))}／正解：${escapeHtml(correctText(q))}</span></span>
+        <span class="small field-cell">${escapeHtml(q.fieldName || q.field || '')}</span>`;
+      button.addEventListener('click', () => {
+        current = i;
+        resultSection.classList.add('hidden');
+        examSection.classList.remove('hidden');
+        renderQuestion();
+        window.scrollTo({ top: 0 });
+      });
+      list.appendChild(button);
+    });
+    renderGrid();
+  }
+
+  function formatPercent(value) {
+    return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  }
+
+  function openFolderPicker() {
+    folderInput.value = '';
+    folderInput.click();
+  }
+
+  $('chooseFolder').addEventListener('click', openFolderPicker);
+  $('changeFolderButton').addEventListener('click', openFolderPicker);
+  $('resultChangeFolderButton').addEventListener('click', openFolderPicker);
+  folderInput.addEventListener('change', async () => {
+    try {
+      const entries = [...folderInput.files].map(file => ({
+        file,
+        path: file.webkitRelativePath || file.name
+      }));
+      await loadEntries(entries);
+    } catch (error) {
+      loader.classList.remove('hidden');
+      examSection.classList.add('hidden');
+      resultSection.classList.add('hidden');
+      showError(error.message || 'フォルダを読めませんでした。');
+    }
+  });
+
+  for (const eventName of ['dragenter', 'dragover']) {
+    window.addEventListener(eventName, event => {
+      event.preventDefault();
+      document.body.classList.add('dragging');
+    });
+  }
+  for (const eventName of ['dragleave', 'drop']) {
+    window.addEventListener(eventName, event => {
+      event.preventDefault();
+      if (eventName === 'drop' || event.relatedTarget === null) {
+        document.body.classList.remove('dragging');
+      }
+    });
+  }
+  window.addEventListener('drop', async event => {
+    try {
+      const entries = await entriesFromDataTransfer(event.dataTransfer);
+      await loadEntries(entries);
+    } catch (error) {
+      loader.classList.remove('hidden');
+      examSection.classList.add('hidden');
+      resultSection.classList.add('hidden');
+      showError(error.message || 'フォルダを読めませんでした。');
+    }
+  });
+
+  $('prevButton').addEventListener('click', () => {
+    if (current > 0) {
+      current--;
+      renderQuestion();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  });
+  $('nextButton').addEventListener('click', () => {
+    if (current < questions.length - 1) {
+      current++;
+      renderQuestion();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  });
+  $('flagButton').addEventListener('click', () => {
+    if (finished) return;
+    if (flags.has(current)) flags.delete(current);
+    else flags.add(current);
+    renderQuestion();
+  });
+  $('finishButton').addEventListener('click', () => finishExam(false));
+  $('backToResult').addEventListener('click', () => {
+    examSection.classList.add('hidden');
+    resultSection.classList.remove('hidden');
+    renderResult();
+    window.scrollTo({ top: 0 });
+  });
+  $('retryButton').addEventListener('click', resetExam);
+
+  document.addEventListener('keydown', event => {
+    if (examSection.classList.contains('hidden')) return;
+    if (event.key === 'ArrowLeft') $('prevButton').click();
+    if (event.key === 'ArrowRight') $('nextButton').click();
+  });
+})();
+</script>
+</body>
+</html>
