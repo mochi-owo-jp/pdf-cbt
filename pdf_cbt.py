@@ -17,9 +17,13 @@
   4. 解答PDFから正解を抽出 (pdftotext -layout、取れなければPDFiumの文字抽出。分野は任意)
   5. QAレポート (report.json) を出力: 検出数、欠落、大きな空白、選択肢の有無など
 
-解説付きPDF (問題ヘッダ「(N)」と【答え】/【解説】解説が交互に載るタイプ) にも対応:
-問題画像と解説画像 (images/eNN.jpg) を分けて切り出し、正解は解説文中の
-「正解は②」等から抽出する。questions.json に exp / choices が付く。
+解説付きPDFにも対応 (形式は自動判定。--ans は省略可):
+- 交互型: 問題ヘッダ「(N)」と【答え】/【解説】解説が交互に載るタイプ。
+  正解は解説文中の「正解は②」等から抽出する
+- 別冊型: 前半に問題、後半「解答・解説」に「問N 正解 X」+解説が連番で並ぶタイプ
+- 別ファイル型: 解答PDF側に「(N) ─ 解答 X」+解説が問ごとに並ぶタイプ
+問題画像と解説画像 (images/eNN.jpg) を分けて切り出し、
+questions.json に exp / choices が付く。
 
 依存: Pillow, numpy。描画・文字抽出は pypdfium2 (pip) か poppler-utils
 (pdftoppm/pdftotext) のどちらか。日本語フォント未埋め込みPDF (宅建・共通テスト等) は
@@ -280,10 +284,15 @@ def lines_from_words(words):
 def get_lines(pdf):
     """行リスト。PDFium優先、無ければ pdftotext 単語から復元"""
     lines = pdfium_lines(pdf)
+    if not lines:
+        words = pdftotext_words(pdf)
+        lines = lines_from_words(words) if words else None
     if lines:
-        return lines
-    words = pdftotext_words(pdf)
-    return lines_from_words(words) if words else None
+        # 空白グリフが制御文字になるPDFがあるため除去する
+        for ln in lines:
+            ln['text'] = re.sub(r'[\x00-\x1f\x7f]', '', ln['text'])
+            ln['spaced'] = re.sub(r'[\x00-\x1f\x7f]', '', ln['spaced'])
+    return lines
 
 
 # ---- 解説付きPDF (問と解説が交互に載るタイプ) ----
@@ -422,7 +431,10 @@ def _segments_between(start, end, page_sizes, last_page, head_y, lines):
                  and l['x'] < l['pw'] * 0.25 and len(l['text'].strip()) >= 8
                  and not EXP_MARKER_RE.match(l['text'].strip())
                  and not INSTRUCTION_RE.match(l['text'].strip())
-                 and not FIELD_HEAD_RE.match(l['text'].strip())]
+                 and not FIELD_HEAD_RE.match(l['text'].strip())
+                 and not APPENDIX_HEAD_RE.match(l['text'].strip())
+                 and not TAIL_HEAD_RE.match(l['text'].strip())
+                 and not SECTION_BOUNDARY_RE.match(l['text'].strip())]
         if not above:
             end_page = end['page'] - 1
             end_y = footer_y(end_page)
@@ -481,6 +493,294 @@ def compute_explanation_segments(det, page_sizes, last_page, lines):
                       'exp_segments': exp_segments})
     return plans
 
+
+# ---- 解説付きPDF (別冊型) ----
+# 型A (1ファイル): 前半に問題、後半「解答・解説」見出しの後に
+# 「問N 正解 X」+解説が連番で並ぶもの。正解Xは A〜D / 数字 / ①〜⑨ / ア〜エ。
+# 型B (別ファイル): 解答PDF側に「(N) ─ 解答 X」+解説が問ごとに並ぶもの。
+APPENDIX_ENTRY_RE = re.compile(
+    r'^問\s*([0-9０-９]{1,3})\s*[：:]?\s*正解\s*'
+    r'([A-Da-dＡ-Ｄ]|[0-9０-９]|[①-⑨]|[アイウエ])')
+APPENDIX_HEAD_RE = re.compile(r'^(?:解答・解説|解答と解説|解説・解答|正解・解説|解答編|解説編)\s*$')
+TAIL_HEAD_RE = re.compile(r'^(?:本章の出典|出典一覧|参考文献|奥付)')
+ANSWER_EXP_ENTRY_RE = re.compile(
+    r'^\(([0-9０-９]{1,3})\)\s*[─\-―—]?\s*(?:解答|正解)\s*'
+    r'([A-Da-dＡ-Ｄ]|[0-9０-９]|[①-⑨])?')
+SECTION_BOUNDARY_RE = re.compile(r'^(?:一次試験|二次試験)|^[A-ZＡ-Ｚ]?\s*全文訳')
+
+
+def _normalize_answer_mark(mark):
+    circled = CIRCLED.find(mark)
+    if circled >= 0:
+        return str(circled + 1)
+    half = mark.translate(str.maketrans('ＡＢＣＤａｂｃｄ', 'ABCDABCD'))
+    if re.fullmatch(r'[A-D]', half):
+        return str(ord(half) - 64)
+    return mark.translate(FW)
+
+
+def _pos(s):
+    return s['page'] * 100000 + s['y_pt']
+
+
+def detect_starts_lines(lines):
+    """行リストから問題開始位置を検出 (player.html detectStarts の簡易移植)"""
+    starts = []
+    for ln in lines:
+        if ln['x'] >= ln['pw'] * 0.25:
+            continue
+        text = ln['text'].lstrip(' 　')
+        for rx in LINE_HEAD_RES:
+            m = rx.match(text)
+            if m:
+                starts.append({'q': int(m.group(1).translate(FW)),
+                               'page': ln['page'], 'y_pt': ln['y']})
+                break
+    dedup = []
+    for s in starts:
+        if dedup and s['q'] == dedup[-1]['q'] and s['page'] == dedup[-1]['page']:
+            continue
+        dedup.append(s)
+    return dedup
+
+
+def detect_appendix_explanation(lines):
+    """別冊型 (1ファイル) の検出。戻り値: dict or None (player.html の移植)"""
+    if not lines:
+        return None
+    entries, headings, tail_heads = [], [], []
+    for ln in lines:
+        text = ln['text'].lstrip(' 　')
+        if ln['x'] < ln['pw'] * 0.25:
+            m = APPENDIX_ENTRY_RE.match(text)
+            if m:
+                entries.append({'q': int(m.group(1).translate(FW)),
+                                'answer': _normalize_answer_mark(m.group(2)),
+                                'page': ln['page'], 'y_pt': ln['y']})
+                continue
+        if APPENDIX_HEAD_RE.match(text):
+            headings.append({'page': ln['page'], 'y_pt': ln['y']})
+        elif TAIL_HEAD_RE.match(text):
+            tail_heads.append({'page': ln['page'], 'y_pt': ln['y']})
+    if len(entries) < 3:
+        return None
+    # 章ごとに番号が振り直される構成 (問1が繰り返される) は未対応
+    if any(entries[i]['q'] <= entries[i - 1]['q'] for i in range(1, len(entries))):
+        return None
+    max_q = entries[-1]['q']
+    if entries[0]['q'] != 1 or len(entries) < max_q * 0.8:
+        return None
+    first_entry = entries[0]
+    heading = None
+    for h in headings:
+        if _pos(h) < _pos(first_entry):
+            heading = h
+    boundary = heading or first_entry
+    entry_pos = {_pos(e) for e in entries}
+    starts_all = [s for s in detect_starts_lines(lines)
+                  if _pos(s) < _pos(boundary) and _pos(s) not in entry_pos]
+    start_by_q, want = {}, 1
+    for s in starts_all:
+        if s['q'] == want and want <= max_q:
+            start_by_q[want] = s
+            want += 1
+    if len(start_by_q) < 3 or len(start_by_q) < max_q * 0.8:
+        return None
+    entry_by_q = {e['q']: e for e in entries}
+    pairs, problems, answers, missing_answers = [], [], {}, []
+    for q in range(1, max_q + 1):
+        pairs.append({'start': start_by_q.get(q), 'exp': entry_by_q.get(q)})
+        if q not in start_by_q:
+            problems.append(f'問題が見つからない: 問{q}')
+        if q in entry_by_q:
+            answers[q] = {'answer': entry_by_q[q]['answer'], 'field': None}
+        else:
+            missing_answers.append(q)
+            problems.append(f'解説が見つからない問題: 問{q}')
+    # 選択肢数 (問題ブロックの A〜D / 1)〜 行頭マーカーから推定)
+    choices_by_q = {}
+    sorted_lines = sorted(lines, key=lambda L: (L['page'], L['y']))
+    for i, pair in enumerate(pairs):
+        if not pair['start']:
+            continue
+        next_start = next((p['start'] for p in pairs[i + 1:] if p['start']), None)
+        end = next_start or boundary
+        letters, digit_max = set(), 0
+        for l in sorted_lines:
+            lp = l['page'] * 100000 + l['y']
+            if lp < _pos(pair['start']):
+                continue
+            if lp >= _pos(end):
+                break
+            text = l['text'].lstrip(' 　')
+            lm = re.match(r'([A-DＡ-Ｄ])(?![A-Za-z])', text)
+            if lm:
+                letters.add(int(_normalize_answer_mark(lm.group(1))))
+            dm = re.match(r'([1-9])[)）]', text)
+            if dm:
+                digit_max = max(digit_max, int(dm.group(1)))
+        # A・B 両方の行頭があるときだけ選択肢マーカーとみなす
+        letter_max = max(letters) if {1, 2} <= letters else 0
+        count = max(letter_max, digit_max)
+        if count >= 2:
+            choices_by_q[pair['start']['q']] = count
+    boundaries = [h for h in tail_heads if _pos(h) > _pos(first_entry)]
+    return {'kind': 'appendix', 'pairs': pairs, 'heading': heading,
+            'boundaries': boundaries, 'answers': answers,
+            'choices_by_q': choices_by_q, 'missing_answers': missing_answers,
+            'problems': problems, 'max_q': max_q}
+
+
+def compute_appendix_segments(det, page_sizes, last_page, lines):
+    """別冊型 (1ファイル) の切り出し区間。戻り値: [{q, segments, exp_segments}]"""
+    top_margin = 16 * 72 / 200
+    all_y = [s['y_pt'] for p in det['pairs']
+             for s in (p['start'], p['exp']) if s]
+    head_y = min(120 * 72 / 200, max(0, min(all_y) - top_margin))
+    first_exp = next(p['exp'] for p in det['pairs'] if p['exp'])
+    plans = []
+    for i, pair in enumerate(det['pairs']):
+        if not pair['start']:
+            continue
+        next_start = next((p['start'] for p in det['pairs'][i + 1:]
+                           if p['start']), None)
+        q_end = next_start or det['heading'] or first_exp
+        segments = _segments_between(pair['start'], q_end, page_sizes,
+                                     last_page, head_y, lines)
+        exp_segments = None
+        if pair['exp']:
+            next_exp = next((p['exp'] for p in det['pairs'][i + 1:]
+                             if p['exp']), None)
+            after = sorted([b for b in [next_exp] + det['boundaries']
+                            if b and _pos(b) > _pos(pair['exp'])], key=_pos)
+            exp_segments = _segments_between(pair['exp'],
+                                             after[0] if after else None,
+                                             page_sizes, last_page, head_y, lines)
+        plans.append({'q': pair['start']['q'], 'segments': segments,
+                      'exp_segments': exp_segments})
+    return plans
+
+
+def detect_answer_explanation(lines):
+    """別ファイル型: 解答PDF側の「(N) ─ 解答 X」+解説を検出する"""
+    if not lines:
+        return None
+    sorted_lines = sorted(lines, key=lambda L: (L['page'], L['y']))
+    entries, boundaries = [], []
+    for i, ln in enumerate(sorted_lines):
+        text = ln['text'].lstrip(' 　')
+        if SECTION_BOUNDARY_RE.match(text):
+            boundaries.append({'page': ln['page'], 'y_pt': ln['y']})
+        if ln['x'] >= ln['pw'] * 0.25:
+            continue
+        m = ANSWER_EXP_ENTRY_RE.match(text)
+        mark = m.group(2) if m else None
+        if not m:
+            # 「(N)」と「─解答 X」が別行に分かれる教材がある (文字サイズ差で行が割れる)
+            pm = re.match(r'^\(([0-9０-９]{1,3})\)\s*$', text)
+            if not pm:
+                continue
+            found = False
+            for nl in sorted_lines[i + 1:i + 3]:
+                if nl['page'] != ln['page'] or nl['y'] - ln['y'] > 10:
+                    break
+                nm = re.match(r'^[─\-―—]?\s*(?:解答|正解)\s*'
+                              r'([A-Da-dＡ-Ｄ]|[0-9０-９]|[①-⑨])?',
+                              nl['text'].lstrip(' 　'))
+                if nm:
+                    m, mark, found = pm, nm.group(1), True
+                    break
+            if not found:
+                continue
+        if not mark:
+            # 正解の数字だけ少し下の別行にある教材がある (大きな文字で組まれる等)
+            for nl in sorted_lines[i + 1:i + 4]:
+                if nl['page'] != ln['page'] or nl['y'] - ln['y'] > 12:
+                    break
+                t = nl['text'].strip()
+                if re.fullmatch(r'[0-9０-９]|[A-DＡ-Ｄ]|[①-⑨]', t):
+                    mark = t
+                    break
+        entries.append({'q': int(m.group(1).translate(FW)),
+                        'answer': _normalize_answer_mark(mark) if mark else None,
+                        'page': ln['page'], 'y_pt': ln['y']})
+    if len(entries) < 5 or entries[0]['q'] != 1:
+        return None
+    if any(entries[i]['q'] <= entries[i - 1]['q'] for i in range(1, len(entries))):
+        return None
+    max_q = entries[-1]['q']
+    if len(entries) < max_q * 0.8:
+        return None
+    answers, missing_answers, problems = {}, [], []
+    seen = {e['q'] for e in entries}
+    for q in range(1, max_q + 1):
+        if q not in seen:
+            problems.append(f'解説が見つからない問題: 問{q}')
+    for e in entries:
+        if e['answer']:
+            answers[e['q']] = {'answer': e['answer'], 'field': None}
+        else:
+            missing_answers.append(e['q'])
+    return {'kind': 'answer-file', 'entries': entries, 'boundaries': boundaries,
+            'answers': answers, 'missing_answers': missing_answers,
+            'problems': problems, 'max_q': max_q}
+
+
+def compute_answer_explanation_segments(det, page_sizes, last_page, lines):
+    """別ファイル型の解説切り出し区間 (解答PDF側)。戻り値: [{q, exp_segments}]"""
+    top_margin = 16 * 72 / 200
+    head_y = min(120 * 72 / 200,
+                 max(0, min(e['y_pt'] for e in det['entries']) - top_margin))
+    plans = []
+    for i, entry in enumerate(det['entries']):
+        nxt = det['entries'][i + 1] if i + 1 < len(det['entries']) else None
+        after = sorted([b for b in [nxt] + det['boundaries']
+                        if b and _pos(b) > _pos(entry)], key=_pos)
+        plans.append({'q': entry['q'],
+                      'exp_segments': _segments_between(
+                          entry, after[0] if after else None,
+                          page_sizes, last_page, head_y, lines)})
+    return plans
+
+
+def detect_paren_starts(lines):
+    """問題ヘッダ「(N)」の開始位置 (別ファイル型の相手側など用)。
+    「(1)から(17)まで」のような指示文の範囲表記は除く"""
+    starts = []
+    for ln in lines:
+        if ln['x'] >= ln['pw'] * 0.25:
+            continue
+        m = re.match(r'^\(([0-9０-９]{1,3})\)(?!\()', ln['text'].lstrip(' 　'))
+        if m:
+            starts.append({'q': int(m.group(1).translate(FW)),
+                           'page': ln['page'], 'y_pt': ln['y']})
+    dedup = []
+    for s in starts:
+        if dedup and s['q'] == dedup[-1]['q'] and s['page'] == dedup[-1]['page']:
+            continue
+        dedup.append(s)
+    return dedup
+
+
+
+def looks_like_answer_table(lines, starts):
+    """問題PDF側が解答表らしいか (問題/解答の取り違え検知)。
+    開始位置の行が「問1 エ」「問1 (ｳ) 2 3点」のような正解行ばかりなら True"""
+    if not starts or len(starts) < 3:
+        return False
+    hits = 0
+    for s_ in starts:
+        line = next((l for l in lines if l['page'] == s_['page']
+                     and abs(l['y'] - s_['y_pt']) < 3), None)
+        if not line:
+            continue
+        text = line['text'].lstrip(' 　')
+        if (re.match(r'^問\s*[0-9０-９]+\s*[アイウエ]', text)
+                or re.match(r'^問\s*[0-9０-９]+\s*\(\s*[ｱ-ｵ]', text)
+                or (len(re.findall(r'問\s*[0-9０-９]+', text)) >= 2
+                    and len(text) < 60)):
+            hits += 1
+    return hits >= len(starts) * 0.6
 
 DAI_RE = re.compile(r'^第([0-9０-９]{1,2})問$')
 KAKKO_RE = re.compile(r'^【問([0-9０-９]{1,3})】')
@@ -747,7 +1047,7 @@ def crop_questions(page_pngs, starts, out_dir, dpi, last_page=None, page_sizes=N
 def main():
     ap = argparse.ArgumentParser(description='問題PDF+解答PDF -> CBT模試データ')
     ap.add_argument('--qs', required=True)
-    ap.add_argument('--ans', required=True)
+    ap.add_argument('--ans', help='解答PDF (解説付きPDFの場合は省略可)')
     ap.add_argument('--out', required=True)
     ap.add_argument('--title', required=True)
     ap.add_argument('--questions', type=int, help='問題数 (省略時は解答PDFから推定)')
@@ -767,7 +1067,10 @@ def main():
     work = os.path.join(args.out, '_pages')
     os.makedirs(work, exist_ok=True)
 
-    answers, ans_style, ans_backend = parse_answers(args.ans)
+    if args.ans:
+        answers, ans_style, ans_backend = parse_answers(args.ans)
+    else:
+        answers, ans_style, ans_backend = {}, 'none', 'none'
     expected = args.questions or (max(answers) if answers else None)
     print(f'answers parsed: {len(answers)} style={ans_style} via {ans_backend} '
           f'(expected questions: {expected})')
@@ -796,42 +1099,116 @@ def main():
         with Image.open(path) as im:
             page_sizes.append((im.width * 72 / args.dpi, im.height * 72 / args.dpi))
 
-    # 解説付きPDF (問と【答え】解説が交互に載るタイプ) を先に判定する
+    # 解説付きPDFを先に判定する (交互型 -> 別冊型 -> 通常型の順)
     lines = get_lines(args.qs)
     det = detect_explanation(lines) if lines else None
+    appendix = None if det else (detect_appendix_explanation(lines) if lines else None)
+    exp_det = det or appendix
+    # 解答PDF側が「(N) ─ 解答 X+解説」の別ファイル型かどうか
+    ans_lines = get_lines(args.ans) if args.ans else None
+    ans_exp = None
+    if not exp_det and ans_lines:
+        ans_exp = detect_answer_explanation(ans_lines)
     explanation_report = None
-    if det:
-        mode = 'explanation'
-        starts = [dict(p['start'], exp=bool(p['exp']),
-                       choices=det['choices_by_q'].get(p['start']['q']))
-                  for p in det['pairs']]
-        problems = list(det['problems'])
-        if not expected:
-            expected = det['max_q']
+    ans_exp_plans = []
+    if exp_det:
+        mode = 'explanation' if det else 'explanation-appendix'
+        starts = [dict(pair['start'], exp=bool(pair['exp']),
+                       choices=exp_det['choices_by_q'].get(pair['start']['q']))
+                  for pair in exp_det['pairs'] if pair['start']]
+        problems = list(exp_det['problems'])
+        # 問題数を明示指定していない限り、期待数は解説側の判定を優先する
+        if not args.questions:
+            expected = exp_det['max_q']
         if len(starts) != expected:
             problems.append(f'検出数 {len(starts)} != 期待 {expected}')
-        answers = {**answers, **det['answers']}
-        ans_style = 'explanation'
-        plans = compute_explanation_segments(det, page_sizes, args.last_page, lines)
-        print(f'explanation mode: {len(starts)} questions, '
-              f"{sum(1 for p in det['pairs'] if p['exp'])} explanations, "
-              f"answers {len(det['answers'])}, problems: {problems}")
+        if args.ans and args.ans != args.qs and answers:
+            print('解説付きPDFとして判定したため、正解は解説側から取得しました'
+                  '(解答PDFの正解は不足分のみ補います)')
+        answers = {**{q: a for q, a in answers.items() if q <= exp_det['max_q']},
+                   **exp_det['answers']}
+        ans_style = mode
+        plans = (compute_explanation_segments(exp_det, page_sizes, args.last_page, lines)
+                 if det else
+                 compute_appendix_segments(exp_det, page_sizes, args.last_page, lines))
+        print(f'{mode} mode: {len(starts)} questions, '
+              f"{sum(1 for pair in exp_det['pairs'] if pair['exp'])} explanations, "
+              f"answers {len(exp_det['answers'])}, problems: {problems}")
     else:
+        if ans_exp:
+            answers = {**answers, **ans_exp['answers']}
+            ans_style = 'explanation-answer-file'
+            if not args.questions:
+                expected = ans_exp['max_q']
         starts, problems = try_detect(lambda: detect_text(args.qs), 'text')
         mode = 'text'
         if problems:
             print(f'text detection problems: {problems} -> PDFium文字検出にフォールバック')
             starts, problems = try_detect(lambda: detect_text_pdfium(args.qs), 'text-pdfium')
             mode = 'text-pdfium'
+        if problems and ans_exp and lines:
+            # 問題ヘッダが「(N)」形式の教材は、別ファイル型の相手として拾う
+            paren_starts, paren_problems = try_detect(
+                lambda: detect_paren_starts(lines), 'paren')
+            if not paren_problems or len(paren_starts or []) > len(starts or []):
+                starts, problems, mode = paren_starts, paren_problems, 'paren'
         if problems:
-            print(f'text-pdfium detection problems: {problems} -> OCRにフォールバック')
+            print(f'detection problems: {problems} -> OCRにフォールバック')
             starts = detect_ocr(page_pngs, args.dpi)
             mode = 'ocr'
             problems = validate(starts, expected)
+        if starts and lines and looks_like_answer_table(lines, starts):
+            problems.append('問題PDF側が解答表の可能性があります。'
+                            '問題PDFと解答PDFを取り違えていないか確認してください')
         plans = compute_segments(starts, page_sizes, args.last_page) if starts else []
+        if ans_exp and starts:
+            exp_qs = {e['q'] for e in ans_exp['entries']}
+            start_qs = {s_['q'] for s_ in starts}
+            for s_ in starts:
+                s_['exp'] = s_['q'] in exp_qs
+            orphans = sorted(exp_qs - start_qs)
+            if orphans:
+                problems.append(f"解説に対応する問題が見つからない: 問{', 問'.join(map(str, orphans))}")
+            no_exp = [s_['q'] for s_ in starts if not s_['exp']]
+            if no_exp:
+                problems.append(f"解説が見つからない問題: 問{', 問'.join(map(str, no_exp))}")
+            problems.extend(ans_exp['problems'])
+            ans_page_sizes = []
+            ans_work = os.path.join(args.out, '_ans_pages')
+            os.makedirs(ans_work, exist_ok=True)
+            ans_pngs, _ = render_pages(args.ans, ans_work, args.dpi)
+            for path in ans_pngs:
+                with Image.open(path) as im:
+                    ans_page_sizes.append((im.width * 72 / args.dpi,
+                                           im.height * 72 / args.dpi))
+            ans_exp_plans = [plan for plan in compute_answer_explanation_segments(
+                ans_exp, ans_page_sizes, None, ans_lines) if plan['q'] in start_qs]
+            ans_exp_crop_input = [{'q': plan['q'], 'name': f"e{plan['q']:02d}.jpg",
+                                   'segments': plan['exp_segments']}
+                                  for plan in ans_exp_plans]
+            ans_exp_crops = crop_plans(ans_pngs, ans_exp_crop_input, img_dir, args.dpi)
+            if not args.keep_pages:
+                for f in ans_pngs:
+                    os.remove(f)
+                os.rmdir(ans_work)
+            explanation_report = {
+                'kind': 'answer-file',
+                'detected': len(ans_exp_plans),
+                'missing_answers': ans_exp['missing_answers'],
+                'empty_exp_crops': [c['q'] for c in ans_exp_crops if 'error' in c],
+                'ans_exp_crops': ans_exp_crops,
+            }
+            print(f"explanation-answer-file mode: {len(ans_exp_plans)} explanations")
     print(f'detection mode: {mode}, starts: {len(starts) if starts else 0}, problems: {problems}')
     if not starts:
-        print('問題開始位置を検出できませんでした', file=sys.stderr)
+        print('問題開始位置を検出できませんでした。'
+              '問題PDFと解答PDFを取り違えていないか確認してください', file=sys.stderr)
+        sys.exit(1)
+    if not args.ans and not exp_det:
+        print('解答PDFが指定されておらず、この問題PDFは解説付き形式'
+              '(問題と解説が交互/後半に解答・解説) としても判定できませんでした。'
+              '解説なしの問題PDFの場合は --ans で解答PDFを指定してください',
+              file=sys.stderr)
         sys.exit(1)
 
     crop_input = []
@@ -844,12 +1221,15 @@ def main():
     all_crops = crop_plans(page_pngs, crop_input, img_dir, args.dpi)
     crops = [c for c in all_crops if c['name'].startswith('q')]
     exp_crops = [c for c in all_crops if c['name'].startswith('e')]
-    if det:
+    if exp_det:
         explanation_report = {
-            'detected': sum(1 for p in det['pairs'] if p['exp']),
-            'missing_answers': det['missing_answers'],
+            'kind': 'interleaved' if det else 'appendix',
+            'detected': sum(1 for pair in exp_det['pairs'] if pair['exp']),
+            'missing_answers': exp_det['missing_answers'],
             'empty_exp_crops': [c['q'] for c in exp_crops if 'error' in c],
         }
+    elif explanation_report is not None:
+        exp_crops = explanation_report.pop('ans_exp_crops')
     starts_by_q = {s['q']: s for s in starts}
     field_names = json.loads(args.field_names) if args.field_names else {}
     questions, missing_ans = [], []
