@@ -382,6 +382,71 @@
   .open-actions { display: grid; gap: 10px; margin: 18px 0 6px; }
   .open-actions button { min-height: 52px; font-size: 1.05rem; }
 
+
+  /* 変換結果の手直し画面 */
+  .editor-panel { max-width: 860px; margin: 0 auto; padding: 24px; }
+  .editor-panel h1 { margin: 0 0 8px; font-size: clamp(1.4rem, 4vw, 1.9rem); }
+  .editor-actions { display: flex; gap: 9px; flex-wrap: wrap; margin: 16px 0; }
+  .editor-actions button { min-height: 50px; flex: 1; min-width: 140px; }
+  #editorSummary { margin-top: 10px; }
+  .edit-card {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 14px;
+    margin: 14px 0;
+    background: #fff;
+    text-align: left;
+  }
+  .edit-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .edit-head strong { font-size: 1.15rem; }
+  .edit-head .spacer { flex: 1; }
+  .edit-warn {
+    background: var(--warn-soft); color: #6f4b00;
+    border-radius: 999px; padding: 2px 10px; font-size: .85rem; font-weight: 750;
+  }
+  .edit-thumb-wrap {
+    border: 1px solid var(--line); border-radius: 10px; background: #fff;
+    max-height: 170px; overflow: hidden; cursor: pointer; text-align: center;
+  }
+  .edit-thumb-wrap.expanded { max-height: none; }
+  .edit-thumb-wrap img { display: block; width: 100%; height: auto; }
+  .edit-thumb-hint { font-size: .8rem; color: var(--muted); margin: 4px 0 0; text-align: right; }
+  .edit-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .edit-label { font-weight: 800; min-width: 4.5em; }
+  .edit-ans-btn {
+    min-width: 48px; min-height: 48px; padding: 8px 10px;
+    border: 2px solid var(--line); border-radius: 10px; background: #fff;
+    font-size: 1.1rem; font-weight: 800;
+  }
+  .edit-ans-btn.selected { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
+  .edit-ans-none { min-height: 48px; }
+  .edit-stepper { display: inline-flex; align-items: center; gap: 8px; }
+  .edit-stepper button {
+    width: 48px; height: 48px; border: 2px solid var(--line); border-radius: 10px;
+    background: #fff; font-size: 1.3rem; font-weight: 800;
+  }
+  .edit-stepper .edit-choices-num { font-weight: 850; min-width: 3.2em; text-align: center; }
+  .edit-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .edit-btns button { min-height: 48px; flex: 1; min-width: 96px; }
+  .edit-subpanel {
+    margin-top: 12px; padding: 12px; border: 1px dashed var(--line);
+    border-radius: 10px; background: #f8fbfd;
+  }
+  .edit-subpanel .edit-row { margin-top: 8px; }
+  .edit-range-btns { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+  .edit-range-btns button { min-height: 48px; flex: 1; min-width: 76px; }
+  .split-wrap { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+  .split-wrap img { display: block; width: 100%; height: auto; }
+  .split-line {
+    position: absolute; left: 0; right: 0; height: 0;
+    border-top: 3px dashed var(--ng); pointer-events: none;
+  }
+  .split-line::after {
+    content: 'ここで分割'; position: absolute; right: 6px; top: -1.7em;
+    background: var(--ng); color: #fff; font-size: .78rem; font-weight: 800;
+    padding: 1px 8px; border-radius: 999px;
+  }
+
   @media (max-width: 860px) {
     main { padding: 14px 10px 36px; }
     .header-inner { padding: 9px 10px; gap: 9px; }
@@ -468,6 +533,7 @@
         <div id="convertReport" class="hidden"></div>
         <div class="convert-actions hidden" id="convertedActions">
           <button class="primary" id="startConverted" type="button">このまま解く</button>
+          <button class="secondary" id="editConverted" type="button">変換結果を手直しする</button>
           <button class="secondary" id="downloadConverted" type="button">模試データZIPをダウンロード</button>
         </div>
       </div>
@@ -488,6 +554,24 @@
     </div>
     <p class="small">変換にはPDF表示部品（pdf.js）をネットから読み込むため、変換時だけネット接続が必要です。模試データを解くだけならネットは要りません。</p>
     <div id="loadError" class="hidden" role="alert"></div>
+  </section>
+
+
+  <section id="editor" class="panel editor-panel hidden">
+    <h1>変換結果の手直し</h1>
+    <p class="small">自動検出がずれた問だけ直せます。正解の変更・選択肢数の変更・切り出し範囲の調整・分割・結合・削除ができます。編集結果は「このまま解く」とZIP保存の両方に反映されます。問題画像をタップすると全体表示になります。</p>
+    <div id="editorSummary" class="small"></div>
+    <div class="editor-actions">
+      <button class="secondary" id="editorBack" type="button">変換画面に戻る</button>
+      <button class="primary" id="editorStart" type="button">このまま解く</button>
+      <button class="secondary" id="editorDownload" type="button">模試データZIPをダウンロード</button>
+    </div>
+    <div id="editorList"></div>
+    <div class="editor-actions">
+      <button class="secondary" id="editorBackB" type="button">変換画面に戻る</button>
+      <button class="primary" id="editorStartB" type="button">このまま解く</button>
+      <button class="secondary" id="editorDownloadB" type="button">模試データZIPをダウンロード</button>
+    </div>
   </section>
 
   <section id="exam" class="exam-layout hidden">
@@ -2536,6 +2620,10 @@ let currentEntries = null;
 let convertedEntries = null;
 let convertedZipName = 'pdf-cbt-exam.zip';
 let converting = false;
+let editState = null;
+let editSeq = 0;
+const editUi = { rangeOpen: new Set(), splitOpen: new Set(), expOpen: new Set(), thumbOpen: new Set(), splitPct: new Map() };
+const pageCanvasCache = new Map();
 
 function loadPdfJs() {
 if (!pdfjsPromise) {
@@ -2704,6 +2792,8 @@ const lastPageInput = parseInt($('convertLastPage').value, 10);
 
 converting = true;
 $('convertButton').disabled = true;
+editState = null;
+pageCanvasCache.clear();
 try {
 setConvertStatus('PDF表示部品を読み込んでいます…');
 const pdfjs = await loadPdfJs();
@@ -2878,41 +2968,45 @@ starts,
 answers
 });
 
-const entries = [];
 const emptyCrops = [];
 const emptyExpCrops = [];
-async function stripsToEntry(strips, name) {
-const width = Math.max(...strips.map(s => s.width));
-const height = strips.reduce((sum, s) => sum + s.height, 0) + 12 * (strips.length - 1);
-const canvas = document.createElement('canvas');
-canvas.width = width;
-canvas.height = height;
-const ctx = canvas.getContext('2d');
-ctx.fillStyle = '#fff';
-ctx.fillRect(0, 0, width, height);
-let y = 0;
-for (const strip of strips) {
-ctx.drawImage(strip, 0, y);
-y += strip.height + 12;
-strip.width = 0;
-strip.height = 0;
-}
-const blob = await canvasToJpegBlob(canvas);
-return {
-file: new File([blob], name, { type: 'image/jpeg'}),
-path: `images/${name}`
-};
-}
+qsExtract._editId = 'qs';
+if (ansExtract) ansExtract._editId = 'ans';
+const ansExpByQ = new Map((ansExpPlan || []).map(plan => [plan.q, plan.expSegments]));
+const examQuestionByQ = new Map(examData.questions.map(q => [q.q, q]));
+const editItems = [];
 for (const plan of segmentPlan) {
 const strips = stripsByQuestion.get(plan.q);
-if (!strips.length) { emptyCrops.push(plan.q); }
-else entries.push(await stripsToEntry(strips, `q${String(plan.q).padStart(2, '0')}.jpg`));
+const imgBlob = strips.length ? await stripsToBlob(strips) : null;
+if (!imgBlob) emptyCrops.push(plan.q);
 const startInfo = starts.find(s => s.q === plan.q);
-if (plan.expSegments || (startInfo && startInfo.exp)) {
-const expStrips = expStripsByQuestion.get(plan.q);
-if (!expStrips.length) emptyExpCrops.push(plan.q);
-else entries.push(await stripsToEntry(expStrips, `e${String(plan.q).padStart(2, '0')}.jpg`));
+let expSegments = plan.expSegments || null;
+let expSource = expSegments ? 'qs' : null;
+if (!expSegments && ansExpByQ.has(plan.q)) {
+expSegments = ansExpByQ.get(plan.q);
+expSource = 'ans';
 }
+let expBlob = null;
+if (expSegments || (startInfo && startInfo.exp)) {
+const expStrips = expStripsByQuestion.get(plan.q);
+expBlob = expStrips.length ? await stripsToBlob(expStrips) : null;
+if (!expBlob) emptyExpCrops.push(plan.q);
+}
+const eq = examQuestionByQ.get(plan.q) || {};
+const item = {
+id: ++editSeq,
+segments: cloneSegments(plan.segments),
+expSegments: cloneSegments(expSegments),
+expSource,
+answer: eq.answer,
+choices: eq.choices || null,
+field: eq.field,
+fieldName: eq.fieldName,
+imgBlob: null, expBlob: null, imgUrl: null, expUrl: null
+};
+setItemBlob(item, 'img', imgBlob);
+setItemBlob(item, 'exp', expBlob);
+editItems.push(item);
 }
 const report = {
 mode: 'browser-pdfjs',
@@ -2931,16 +3025,17 @@ empty_exp_crops: emptyExpCrops
 } : null,
 starts
 };
-entries.push({
-file: new File([JSON.stringify(examData, null, 1)], 'questions.json', { type: 'application/json'}),
-path: 'questions.json'
-});
-entries.push({
-file: new File([JSON.stringify(report, null, 1)], 'report.json', { type: 'application/json'}),
-path: 'report.json'
-});
-
-convertedEntries = entries;
+editState = {
+exam: examData.exam,
+report,
+items: editItems,
+qsExtract,
+ansExtract,
+hasExp: editItems.some(item => item.expSegments),
+dirty: false,
+reportLines: null
+};
+syncConvertedEntries();
 convertedZipName = `${title.replace(/[\\/:*?"<>|]/g, '_') || 'pdf-cbt-exam'}.zip`;
 setConvertStatus('');
 
@@ -2957,6 +3052,7 @@ if (emptyExpCrops.length) lines.push(`⚠ 解説画像を切り出せなかっ�
 if (style === 'unknown') lines.push('⚠ 解答PDFから正解を読み取れませんでした（対応形式：IPA式・宅建式・大問小問式・共通テスト式・「(N) ─ 解答 X」解説形式）。問題PDFと解答PDFを取り違えていないか、解答PDFが正解表の入ったファイルか確認してください。このまま解くと採点対象外（正解なし）になります。');
 if (renderSuspect) lines.push('⚠ 問題画像に文字がほとんど写っていないページがあります。ブラウザのPDF描画で日本語が出ていない可能性があります。画像を確認してください。');
 const hasWarning = problems.length || missingAnswers.length || emptyCrops.length || emptyExpCrops.length || style === 'unknown' || renderSuspect;
+if (editState) editState.reportLines = { text: lines.join('\n'), kind: hasWarning ? 'warn' : 'ok' };
 showConvertReport(lines.join('\n'), hasWarning? 'warn': 'ok');
 $('convertedActions').classList.remove('hidden');
 } catch (error) {
@@ -2965,6 +3061,473 @@ showError(error.message || '変換に失敗しました。');
 } finally {
 converting = false;
 $('convertButton').disabled = false;
+}
+}
+
+// ===== 変換結果の手直し（編集画面） =====
+// 自動検出が基本で、ずれた問だけ手作業で直すための画面。
+// 編集モデル（区間セグメント＋画像Blob＋正解）から entries を再生成するので、
+// 模試開始・ZIP保存の両方に編集結果が反映される。
+const EDIT_SCALE = 200 / 72;
+const EDIT_STEP_PT = 14;
+
+function cloneSegments(segments) {
+return segments ? segments.map(seg => ({ ...seg })) : null;
+}
+
+async function stripsToBlob(strips) {
+const width = Math.max(...strips.map(s => s.width));
+const height = strips.reduce((sum, s) => sum + s.height, 0) + 12 * (strips.length - 1);
+const canvas = document.createElement('canvas');
+canvas.width = width;
+canvas.height = height;
+const ctx = canvas.getContext('2d');
+ctx.fillStyle = '#fff';
+ctx.fillRect(0, 0, width, height);
+let y = 0;
+for (const strip of strips) {
+ctx.drawImage(strip, 0, y);
+y += strip.height + 12;
+strip.width = 0;
+strip.height = 0;
+}
+return canvasToJpegBlob(canvas);
+}
+
+function setItemBlob(item, kind, blob) {
+const blobKey = kind === 'img' ? 'imgBlob' : 'expBlob';
+const urlKey = kind === 'img' ? 'imgUrl' : 'expUrl';
+if (item[urlKey]) URL.revokeObjectURL(item[urlKey]);
+item[blobKey] = blob;
+item[urlKey] = blob ? URL.createObjectURL(blob) : null;
+}
+
+async function getPageCanvas(extract, pageNumber) {
+const key = `${extract._editId}:${pageNumber}`;
+if (pageCanvasCache.has(key)) {
+const canvas = pageCanvasCache.get(key);
+pageCanvasCache.delete(key);
+pageCanvasCache.set(key, canvas);
+return canvas;
+}
+const canvas = await renderPageCanvas(extract.doc, pageNumber, EDIT_SCALE);
+pageCanvasCache.set(key, canvas);
+while (pageCanvasCache.size > 6) {
+const [oldKey, oldCanvas] = pageCanvasCache.entries().next().value;
+pageCanvasCache.delete(oldKey);
+oldCanvas.width = 0;
+oldCanvas.height = 0;
+}
+return canvas;
+}
+
+async function renderSegmentsBlob(extract, segments) {
+if (!extract || !segments || !segments.length) return null;
+const strips = [];
+for (const segment of segments) {
+const pageCanvas = await getPageCanvas(extract, segment.page);
+const strip = cropStrip(pageCanvas, segment, extract.pageSizes[segment.page - 1], EDIT_SCALE);
+if (strip) strips.push(strip);
+}
+if (!strips.length) return null;
+return stripsToBlob(strips);
+}
+
+function itemMissingAnswer(item) {
+if (item.answer === undefined || item.answer === null || item.answer === '') return true;
+if (Array.isArray(item.answer)) {
+return item.answer.some(sub => sub.answer === undefined || sub.answer === null || sub.answer === '');
+}
+return false;
+}
+
+// 編集モデルから convertedEntries を再生成する（通し番号は振り直す）
+function syncConvertedEntries() {
+if (!editState) return;
+const items = editState.items;
+const questions = items.map((item, i) => {
+const n = String(i + 1).padStart(2, '0');
+const entry = { q: i + 1, img: `images/q${n}.jpg` };
+if (item.expBlob) entry.exp = `images/e${n}.jpg`;
+if (item.choices) entry.choices = item.choices;
+if (!itemMissingAnswer(item) || Array.isArray(item.answer)) entry.answer = item.answer;
+if (item.field) entry.field = item.field;
+if (item.fieldName) entry.fieldName = item.fieldName;
+return entry;
+});
+const examData = {
+exam: { ...editState.exam, full: { ...(editState.exam.full || {}), questions: items.length } },
+questions
+};
+const report = {
+...editState.report,
+detected: items.length,
+missing_answers: items.map((item, i) => itemMissingAnswer(item) ? i + 1 : null).filter(Boolean),
+empty_crops: items.map((item, i) => item.imgBlob ? null : i + 1).filter(Boolean)
+};
+if (editState.dirty) report.edited = true;
+if (report.explanation) {
+report.explanation = {
+...report.explanation,
+detected: items.filter(item => item.expBlob).length,
+empty_exp_crops: items.map((item, i) => item.expSegments && !item.expBlob ? i + 1 : null).filter(Boolean)
+};
+}
+const entries = [];
+items.forEach((item, i) => {
+const n = String(i + 1).padStart(2, '0');
+if (item.imgBlob) entries.push({ file: new File([item.imgBlob], `q${n}.jpg`, { type: 'image/jpeg' }), path: `images/q${n}.jpg` });
+if (item.expBlob) entries.push({ file: new File([item.expBlob], `e${n}.jpg`, { type: 'image/jpeg' }), path: `images/e${n}.jpg` });
+});
+entries.push({ file: new File([JSON.stringify(examData, null, 1)], 'questions.json', { type: 'application/json' }), path: 'questions.json' });
+entries.push({ file: new File([JSON.stringify(report, null, 1)], 'report.json', { type: 'application/json' }), path: 'report.json' });
+convertedEntries = entries;
+}
+
+// ---- 切り出し範囲の調整（ページ跨ぎ対応） ----
+function moveEditPoint(point, delta, pageSizes) {
+let { page, y } = point;
+y += delta;
+while (y < 0 && page > 1) { page--; y += pageSizes[page - 1].ph; }
+while (page < pageSizes.length && y > pageSizes[page - 1].ph) { y -= pageSizes[page - 1].ph; page++; }
+y = Math.max(0, Math.min(pageSizes[page - 1].ph, y));
+return { page, y };
+}
+
+function buildEditSegments(start, end, pageSizes) {
+const headY = 120 * 72 / 200;
+const footerY = p => pageSizes[p - 1].ph * 0.933;
+if (start.page === end.page) return [{ page: start.page, y0: start.y, y1: end.y }];
+const segments = [{ page: start.page, y0: start.y, y1: footerY(start.page) }];
+for (let p = start.page + 1; p < end.page; p++) {
+segments.push({ page: p, y0: headY, y1: footerY(p) });
+}
+segments.push({ page: end.page, y0: headY, y1: end.y });
+return segments;
+}
+
+function adjustEditSegments(segments, edge, delta, pageSizes) {
+if (!segments || !segments.length) return null;
+let start = { page: segments[0].page, y: segments[0].y0 };
+let end = { page: segments[segments.length - 1].page, y: segments[segments.length - 1].y1 };
+if (edge === 'start') start = moveEditPoint(start, delta, pageSizes);
+else end = moveEditPoint(end, delta, pageSizes);
+const pos = pt => pt.page * 100000 + pt.y;
+if (pos(end) - pos(start) < 24) return null;
+return buildEditSegments(start, end, pageSizes);
+}
+
+function splitEditSegments(segments, pct) {
+const total = segments.reduce((sum, seg) => sum + Math.max(0, seg.y1 - seg.y0), 0);
+let target = total * pct;
+const before = [];
+const after = [];
+for (const seg of segments) {
+const h = seg.y1 - seg.y0;
+if (target >= h) { before.push({ ...seg }); target -= h; }
+else if (target <= 0) { after.push({ ...seg }); }
+else {
+before.push({ page: seg.page, y0: seg.y0, y1: seg.y0 + target });
+after.push({ page: seg.page, y0: seg.y0 + target, y1: seg.y1 });
+target = 0;
+}
+}
+const clean = arr => arr.filter(seg => seg.y1 - seg.y0 >= 8);
+const b = clean(before);
+const a = clean(after);
+return b.length && a.length ? [b, a] : null;
+}
+
+// ---- 編集画面の描画 ----
+function editChoiceLabels(item, value) {
+const n = Math.min(10, Math.max(2, item.choices || 4));
+const v = String(value ?? '');
+if (KANA.includes(v) || HALF_KANA.includes(v)) {
+const need = Math.max(n, KANA.indexOf(v) + 1, HALF_KANA.indexOf(v) + 1);
+return KANA.slice(0, Math.min(8, need));
+}
+if (/^[A-Z]$/.test(v)) {
+return Array.from({ length: Math.max(n, v.charCodeAt(0) - 64) }, (_, i) => String.fromCharCode(65 + i));
+}
+if (n === 10) return Array.from({ length: 10 }, (_, i) => String(i));
+return Array.from({ length: n }, (_, i) => String(i + 1));
+}
+
+function editAnswerButtons(item, value, subIndex) {
+const labels = editChoiceLabels(item, value);
+const buttons = labels.map(label =>
+`<button type="button" class="edit-ans-btn${String(value ?? '') === label ? ' selected' : ''}" data-action="answer" data-value="${escapeHtml(label)}"${subIndex === null ? '' : ` data-sub="${subIndex}"`} aria-pressed="${String(value ?? '') === label}">${escapeHtml(label)}</button>`
+).join('');
+const none = subIndex === null
+? `<button type="button" class="secondary edit-ans-none" data-action="answer-none">正解なしにする</button>`
+: '';
+return buttons + none;
+}
+
+function editRangePanel(item, target, title) {
+const row = (edge, label, upLabel, downLabel) => `
+<div class="edit-row">
+<span class="edit-label">${label}</span>
+<span class="edit-range-btns">
+<button type="button" class="secondary" data-action="range" data-target="${target}" data-edge="${edge}" data-dir="-1" data-mult="4">${upLabel}（大）</button>
+<button type="button" class="secondary" data-action="range" data-target="${target}" data-edge="${edge}" data-dir="-1" data-mult="1">${upLabel}</button>
+<button type="button" class="secondary" data-action="range" data-target="${target}" data-edge="${edge}" data-dir="1" data-mult="1">${downLabel}</button>
+<button type="button" class="secondary" data-action="range" data-target="${target}" data-edge="${edge}" data-dir="1" data-mult="4">${downLabel}（大）</button>
+</span>
+</div>`;
+return `<div class="edit-subpanel">
+<strong>${title}の切り出し範囲</strong>
+${row('start', '開始位置', '上へ広げる', '下へ狭める')}
+${row('end', '終了位置', '上へ狭める', '下へ広げる')}
+<p class="small">押すたびに少しずつずれます。ページを跨いでも調整できます。</p>
+</div>`;
+}
+
+function renderEditor(preserveScroll = false) {
+if (!editState) return;
+const scrollY = window.scrollY;
+const items = editState.items;
+const missing = items.filter(itemMissingAnswer).length;
+const noExp = editState.hasExp ? items.filter(item => !item.expBlob).length : 0;
+$('editorSummary').textContent =
+`全${items.length}問` +
+(missing ? `／⚠ 正解なし ${missing}問` : '／正解は全問入っています') +
+(noExp ? `／⚠ 解説なし ${noExp}問` : '') +
+(editState.dirty ? '／編集済み' : '');
+$('editorList').innerHTML = items.map((item, index) => {
+const warns = [];
+if (itemMissingAnswer(item)) warns.push('正解なし');
+if (editState.hasExp && !item.expBlob) warns.push('解説なし');
+if (!item.imgBlob) warns.push('画像なし');
+const thumb = item.imgUrl
+? `<div class="edit-thumb-wrap${editUi.thumbOpen.has(item.id) ? ' expanded' : ''}"><img src="${item.imgUrl}" alt="問${index + 1}の問題画像"></div><p class="edit-thumb-hint">画像タップで全体表示</p>`
+: '<p class="small">問題画像がありません。範囲調整で切り出し直せる場合があります。</p>';
+let answerArea;
+if (Array.isArray(item.answer)) {
+answerArea = item.answer.map((sub, subIndex) => `
+<div class="edit-row"><span class="edit-label">${escapeHtml(sub.sub)}</span>${editAnswerButtons(item, sub.answer, subIndex)}</div>`).join('');
+} else {
+answerArea = `<div class="edit-row"><span class="edit-label">正解</span>${editAnswerButtons(item, item.answer, null)}</div>`;
+}
+const rangePanel = editUi.rangeOpen.has(item.id)
+? editRangePanel(item, 'q', '問題画像') +
+(item.expSegments ? editRangePanel(item, 'exp', '解説画像') : '')
+: '';
+let splitPanel = '';
+if (editUi.splitOpen.has(item.id) && item.imgUrl) {
+const pct = editUi.splitPct.get(item.id) ?? 0.5;
+splitPanel = `<div class="edit-subpanel">
+<strong>分割位置</strong>
+<div class="split-wrap"><img src="${item.imgUrl}" alt="分割位置の確認"><div class="split-line" style="top:${Math.round(pct * 100)}%"></div></div>
+<div class="edit-row">
+<span class="edit-range-btns">
+<button type="button" class="secondary" data-action="split-move" data-dir="-1">線を上へ</button>
+<button type="button" class="secondary" data-action="split-move" data-dir="1">線を下へ</button>
+</span>
+</div>
+<div class="edit-row">
+<span class="edit-range-btns">
+<button type="button" class="primary" data-action="split-exec">ここで分割する</button>
+<button type="button" class="secondary" data-action="split-cancel">やめる</button>
+</span>
+</div>
+<p class="small">分割すると、後ろ側は新しい問になります（正解は未入力になります。解説は前側に残ります）。</p>
+</div>`;
+}
+const expPanel = editUi.expOpen.has(item.id) && item.expUrl
+? `<div class="edit-thumb-wrap expanded" style="margin-top:12px"><img src="${item.expUrl}" alt="問${index + 1}の解説画像"></div>`
+: '';
+return `<article class="edit-card" data-index="${index}">
+<div class="edit-head"><strong>問${index + 1}</strong>${warns.map(w => `<span class="edit-warn">⚠ ${w}</span>`).join('')}<span class="spacer"></span><span class="small">${item.choices || 4}択</span></div>
+${thumb}
+${answerArea}
+<div class="edit-row"><span class="edit-label">選択肢数</span>
+<span class="edit-stepper">
+<button type="button" data-action="choices-minus" aria-label="選択肢を減らす">−</button>
+<span class="edit-choices-num">${item.choices || 4}択</span>
+<button type="button" data-action="choices-plus" aria-label="選択肢を増やす">＋</button>
+</span></div>
+<div class="edit-btns">
+<button type="button" class="secondary" data-action="toggle-range">切り出し範囲</button>
+<button type="button" class="secondary" data-action="toggle-split">分割</button>
+<button type="button" class="secondary" data-action="merge-next" ${index >= items.length - 1 ? 'disabled' : ''}>次の問と結合</button>
+${item.expBlob ? '<button type="button" class="secondary" data-action="toggle-exp">解説画像</button>' : ''}
+<button type="button" class="danger" data-action="delete">削除</button>
+</div>
+${rangePanel}
+${splitPanel}
+${expPanel}
+</article>`;
+}).join('');
+if (preserveScroll) window.scrollTo({ top: scrollY });
+}
+
+function openEditor() {
+if (!editState) return;
+loader.classList.add('hidden');
+examSection.classList.add('hidden');
+resultSection.classList.add('hidden');
+$('editor').classList.remove('hidden');
+renderEditor();
+window.scrollTo({ top: 0 });
+}
+
+function closeEditor() {
+$('editor').classList.add('hidden');
+loader.classList.remove('hidden');
+if (editState && editState.reportLines) {
+const suffix = editState.dirty
+? `\n手直し済み：現在 ${editState.items.length}問（編集結果は模試開始とZIP保存に反映されます）`
+: '';
+showConvertReport(editState.reportLines.text + suffix, editState.reportLines.kind);
+}
+window.scrollTo({ top: 0 });
+}
+
+async function recropItem(item, target) {
+const extract = target === 'exp'
+? (item.expSource === 'ans' ? editState.ansExtract : editState.qsExtract)
+: editState.qsExtract;
+const segments = target === 'exp' ? item.expSegments : item.segments;
+const blob = await renderSegmentsBlob(extract, segments);
+setItemBlob(item, target === 'exp' ? 'exp' : 'img', blob);
+}
+
+async function onEditorClick(event) {
+if (!editState) return;
+const card = event.target.closest('.edit-card');
+if (!card) return;
+const index = Number(card.dataset.index);
+const item = editState.items[index];
+if (!item) return;
+const button = event.target.closest('[data-action]');
+if (!button) {
+if (event.target.closest('.edit-thumb-wrap')) {
+if (editUi.thumbOpen.has(item.id)) editUi.thumbOpen.delete(item.id);
+else editUi.thumbOpen.add(item.id);
+renderEditor(true);
+}
+return;
+}
+const action = button.dataset.action;
+const done = () => {
+editState.dirty = true;
+syncConvertedEntries();
+renderEditor(true);
+};
+if (action === 'answer') {
+const value = button.dataset.value;
+if (button.dataset.sub !== undefined && Array.isArray(item.answer)) {
+item.answer[Number(button.dataset.sub)].answer = value;
+} else {
+item.answer = value;
+}
+done();
+} else if (action === 'answer-none') {
+item.answer = undefined;
+done();
+} else if (action === 'choices-minus' || action === 'choices-plus') {
+const delta = action === 'choices-plus' ? 1 : -1;
+item.choices = Math.min(10, Math.max(2, (item.choices || 4) + delta));
+done();
+} else if (action === 'toggle-range') {
+if (editUi.rangeOpen.has(item.id)) editUi.rangeOpen.delete(item.id);
+else editUi.rangeOpen.add(item.id);
+renderEditor(true);
+} else if (action === 'toggle-exp') {
+if (editUi.expOpen.has(item.id)) editUi.expOpen.delete(item.id);
+else editUi.expOpen.add(item.id);
+renderEditor(true);
+} else if (action === 'toggle-split') {
+if (editUi.splitOpen.has(item.id)) editUi.splitOpen.delete(item.id);
+else {
+editUi.splitOpen.add(item.id);
+if (!editUi.splitPct.has(item.id)) editUi.splitPct.set(item.id, 0.5);
+}
+renderEditor(true);
+} else if (action === 'split-cancel') {
+editUi.splitOpen.delete(item.id);
+renderEditor(true);
+} else if (action === 'split-move') {
+const pct = editUi.splitPct.get(item.id) ?? 0.5;
+editUi.splitPct.set(item.id, Math.min(0.95, Math.max(0.05, pct + Number(button.dataset.dir) * 0.05)));
+renderEditor(true);
+} else if (action === 'range') {
+const target = button.dataset.target;
+const extract = target === 'exp'
+? (item.expSource === 'ans' ? editState.ansExtract : editState.qsExtract)
+: editState.qsExtract;
+if (!extract) return;
+const segments = target === 'exp' ? item.expSegments : item.segments;
+const delta = Number(button.dataset.dir) * Number(button.dataset.mult || 1) * EDIT_STEP_PT;
+const adjusted = adjustEditSegments(segments, button.dataset.edge, delta, extract.pageSizes);
+if (!adjusted) return;
+if (target === 'exp') item.expSegments = adjusted;
+else item.segments = adjusted;
+button.disabled = true;
+try {
+await recropItem(item, target);
+} finally {
+done();
+}
+} else if (action === 'split-exec') {
+const pct = editUi.splitPct.get(item.id) ?? 0.5;
+const parts = splitEditSegments(item.segments, pct);
+if (!parts) return;
+button.disabled = true;
+const [beforeSegs, afterSegs] = parts;
+const newItem = {
+id: ++editSeq,
+segments: afterSegs,
+expSegments: null,
+expSource: null,
+answer: undefined,
+choices: item.choices,
+field: item.field,
+fieldName: item.fieldName,
+imgBlob: null, expBlob: null, imgUrl: null, expUrl: null
+};
+item.segments = beforeSegs;
+editState.items.splice(index + 1, 0, newItem);
+editUi.splitOpen.delete(item.id);
+try {
+await recropItem(item, 'q');
+await recropItem(newItem, 'q');
+} finally {
+done();
+}
+} else if (action === 'merge-next') {
+const next = editState.items[index + 1];
+if (!next) return;
+if (!await showConfirm(`問${index + 1}と問${index + 2}を結合しますか？`, '結合する')) return;
+button.disabled = true;
+item.segments = [...(item.segments || []), ...(next.segments || [])];
+if (next.expSegments) {
+if (item.expSegments && item.expSource === next.expSource) {
+item.expSegments = [...item.expSegments, ...next.expSegments];
+} else if (!item.expSegments) {
+item.expSegments = next.expSegments;
+item.expSource = next.expSource;
+}
+}
+if (itemMissingAnswer(item) && !itemMissingAnswer(next)) item.answer = next.answer;
+item.choices = Math.max(item.choices || 0, next.choices || 0) || null;
+editState.items.splice(index + 1, 1);
+setItemBlob(next, 'img', null);
+setItemBlob(next, 'exp', null);
+try {
+await recropItem(item, 'q');
+if (item.expSegments) await recropItem(item, 'exp');
+} finally {
+done();
+}
+} else if (action === 'delete') {
+if (editState.items.length <= 1) return;
+if (!await showConfirm(`問${index + 1}を削除しますか？`, '削除する')) return;
+editState.items.splice(index, 1);
+setItemBlob(item, 'img', null);
+setItemBlob(item, 'exp', null);
+done();
 }
 }
 
@@ -2994,6 +3557,7 @@ await loadEntries(entries);
 }
 
 async function downloadZip() {
+syncConvertedEntries();
 const source = convertedEntries || currentEntries;
 if (!source ||!source.length) {
 window.alert('ダウンロードできる模試データがありません。');
@@ -3018,6 +3582,7 @@ setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 function showHome(mode) {
+$('editor').classList.add('hidden');
 examSection.classList.add('hidden');
 resultSection.classList.add('hidden');
 loader.classList.remove('hidden');
@@ -3052,6 +3617,7 @@ $('ansName').textContent = same
 });
 $('convertButton').addEventListener('click', convertPdf);
 $('startConverted').addEventListener('click', async () => {
+syncConvertedEntries();
 if (!convertedEntries) return;
 try {
 await loadEntries(convertedEntries);
@@ -3060,6 +3626,21 @@ showError(error.message || '模試データを開けませんでした。');
 }
 });
 $('downloadConverted').addEventListener('click', downloadZip);
+$('editConverted').addEventListener('click', openEditor);
+$('editorList').addEventListener('click', onEditorClick);
+for (const id of ['editorBack', 'editorBackB']) $(id).addEventListener('click', closeEditor);
+for (const id of ['editorStart', 'editorStartB']) $(id).addEventListener('click', async () => {
+syncConvertedEntries();
+if (!convertedEntries) return;
+try {
+$('editor').classList.add('hidden');
+await loadEntries(convertedEntries);
+} catch (error) {
+$('editor').classList.remove('hidden');
+showError(error.message || '模試データを開けませんでした。');
+}
+});
+for (const id of ['editorDownload', 'editorDownloadB']) $(id).addEventListener('click', downloadZip);
 $('downloadZipButton').addEventListener('click', downloadZip);
 $('resultDownloadZipButton').addEventListener('click', downloadZip);
 $('tabConvert').addEventListener('click', () => showHome('convert'));
