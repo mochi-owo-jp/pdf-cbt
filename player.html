@@ -105,6 +105,19 @@
   .danger { background: #fff; color: var(--ng); border-color: #e2aaa6; }
   .danger:hover:not(:disabled) { background: var(--ng-soft); }
   .small { font-size: .9rem; color: var(--muted); }
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(20, 30, 40, .45);
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+  .modal {
+    background: var(--panel); border-radius: var(--radius);
+    padding: 22px; max-width: 420px; width: 100%;
+    box-shadow: 0 12px 40px rgba(0,0,0,.25);
+  }
+  .modal p { margin: 0 0 18px; line-height: 1.6; }
+  .modal-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
   #loadError {
     margin-top: 18px;
     padding: 12px 14px;
@@ -535,6 +548,16 @@
     </div>
   </section>
 </main>
+
+<div class="modal-backdrop hidden" id="confirmBackdrop" role="dialog" aria-modal="true" aria-labelledby="confirmMessage">
+  <div class="modal">
+    <p id="confirmMessage"></p>
+    <div class="modal-actions">
+      <button class="secondary" id="confirmCancel" type="button">戻る</button>
+      <button class="primary" id="confirmOk" type="button">終了して採点する</button>
+    </div>
+  </div>
+</div>
 
 <script>
 /* pdf-cbt-core:start
@@ -1489,7 +1512,27 @@ extractZip
     $('progress').textContent = `回答済み ${fullyAnswered}/${questions.length}問${partialText}・見直し ${flags.size}問`;
   }
 
-  function finishExam(timeUp = false) {
+  function showConfirm(message, okLabel = '終了して採点する') {
+    return new Promise(resolve => {
+      const backdrop = $('confirmBackdrop');
+      $('confirmMessage').textContent = message;
+      $('confirmOk').textContent = okLabel;
+      backdrop.classList.remove('hidden');
+      const done = value => {
+        backdrop.classList.add('hidden');
+        $('confirmOk').onclick = null;
+        $('confirmCancel').onclick = null;
+        backdrop.onclick = null;
+        resolve(value);
+      };
+      $('confirmOk').onclick = () => done(true);
+      $('confirmCancel').onclick = () => done(false);
+      backdrop.onclick = event => { if (event.target === backdrop) done(false); };
+      $('confirmOk').focus();
+    });
+  }
+
+  async function finishExam(timeUp = false) {
     if (finished || !questions.length) return;
     if (!timeUp) {
       const unanswered = questions.filter((_, i) => answerState(i) === 'unanswered').length;
@@ -1501,7 +1544,7 @@ extractZip
       const message = notes.length
         ? `${notes.join('、')}あります。このまま終了して採点しますか？`
         : '終了して採点しますか？';
-      if (!window.confirm(message)) return;
+      if (!await showConfirm(message)) return;
     }
     finished = true;
     updateTimer();
@@ -1509,7 +1552,7 @@ extractZip
     examSection.classList.add('hidden');
     resultSection.classList.remove('hidden');
     window.scrollTo({ top: 0 });
-    if (timeUp) window.alert('制限時間になりました。採点結果を表示します。');
+    if (timeUp) await showConfirm('制限時間になりました。採点結果を表示します。', 'OK');
   }
 
   function renderResult() {
