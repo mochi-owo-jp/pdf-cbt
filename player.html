@@ -309,6 +309,63 @@
   .status.ng { color: var(--ng); }
   .result-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 24px; }
 
+  .mode-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 20px 0 6px;
+  }
+  .mode-tabs button {
+    padding: 13px 10px;
+    border: 2px solid var(--line);
+    border-radius: 12px;
+    background: #fff;
+    font-weight: 800;
+    font-size: 1.02rem;
+  }
+  .mode-tabs button[aria-selected="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-dark);
+  }
+  .convert-form { text-align: left; margin-top: 18px; display: grid; gap: 14px; }
+  .convert-form label { display: grid; gap: 6px; font-weight: 750; }
+  .convert-form input[type="text"],
+  .convert-form input[type="number"] {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+  }
+  .file-pick {
+    display: grid;
+    gap: 8px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #f8fbfd;
+  }
+  .file-pick .file-name { color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .check-row { display: flex; align-items: center; gap: 9px; font-weight: 700; }
+  .check-row input { width: 22px; height: 22px; }
+  #convertStatus, #convertReport {
+    padding: 13px 14px;
+    border-radius: 10px;
+    text-align: left;
+    white-space: pre-wrap;
+  }
+  #convertStatus { background: var(--accent-soft); color: var(--accent-dark); }
+  #convertReport { background: #f5f7f9; }
+  #convertReport.warn { background: var(--warn-soft); color: #6f4b00; }
+  #convertReport.ok { background: var(--ok-soft); color: var(--ok); }
+  .convert-actions { display: grid; gap: 9px; }
+  .convert-actions button { min-height: 52px; font-size: 1.05rem; }
+  .open-actions { display: grid; gap: 10px; margin: 18px 0 6px; }
+  .open-actions button { min-height: 52px; font-size: 1.05rem; }
+
   @media (max-width: 860px) {
     main { padding: 14px 10px 36px; }
     .header-inner { padding: 9px 10px; gap: 9px; }
@@ -337,15 +394,82 @@
 
 <main>
   <section id="loader" class="panel loader">
-    <h1>模試データフォルダを選んでください</h1>
-    <p>pdf_cbt.pyで変換した出力フォルダ（<code>questions.json</code>と<code>images</code>フォルダが入っているもの）を選ぶと、すぐに模試が始まります。</p>
-    <div class="drop-zone" id="dropZone">
-      <p><strong>ここにフォルダをドラッグ＆ドロップ</strong></p>
-      <p class="small">または下のボタンから選んでください</p>
-      <button class="primary" id="chooseFolder" type="button">フォルダを選ぶ</button>
-      <input id="folderInput" type="file" webkitdirectory directory multiple hidden>
+    <h1>過去問PDFを模試にしよう</h1>
+    <p>スマホ・タブレット・パソコンのブラウザだけで、過去問PDFの変換から採点までできます。PDFや模試データは端末の外に送信されません。</p>
+    <div class="mode-tabs" role="tablist" aria-label="使い方を選ぶ">
+      <button id="tabConvert" type="button" role="tab" aria-selected="true">PDFから変換する</button>
+      <button id="tabOpen" type="button" role="tab" aria-selected="false">模試データを開く</button>
     </div>
-    <p class="small">データはこのブラウザの中だけで読みます。どこにも送信されません。</p>
+
+    <div id="convertPane">
+      <div class="convert-form">
+        <div class="file-pick">
+          <strong>1. 問題PDF</strong>
+          <button class="secondary" id="chooseQs" type="button">問題PDFを選ぶ</button>
+          <span class="file-name" id="qsName">未選択</span>
+          <input id="qsInput" type="file" accept="application/pdf,.pdf" hidden>
+        </div>
+        <div class="file-pick">
+          <strong>2. 解答PDF</strong>
+          <button class="secondary" id="chooseAns" type="button">解答PDFを選ぶ</button>
+          <span class="file-name" id="ansName">未選択</span>
+          <input id="ansInput" type="file" accept="application/pdf,.pdf" hidden>
+          <label class="check-row">
+            <input id="samePdf" type="checkbox">
+            問題と解答が同じPDF（宅建など）
+          </label>
+        </div>
+        <label>
+          試験名
+          <input id="convertTitle" type="text" placeholder="例：宅建 令和7年度" autocomplete="off">
+        </label>
+        <div class="form-row">
+          <label>
+            問題数（任意）
+            <input id="convertQuestions" type="number" min="1" inputmode="numeric" placeholder="自動推定">
+          </label>
+          <label>
+            制限時間・分（任意）
+            <input id="convertMinutes" type="number" min="1" inputmode="numeric" placeholder="なし">
+          </label>
+        </div>
+        <div class="form-row">
+          <label>
+            合格ライン・点（任意）
+            <input id="convertPass" type="number" min="0" max="100" inputmode="numeric" placeholder="なし">
+          </label>
+          <label>
+            最終問題の最終ページ（任意）
+            <input id="convertLastPage" type="number" min="1" inputmode="numeric" placeholder="通常は空欄">
+          </label>
+        </div>
+        <p class="small">最終問題が次のページまで続くときだけ、その最終ページ番号を入れてください（正解表のページは含めない）。画像だけのPDF（スキャン等）はブラウザ版では変換できません。</p>
+        <div class="convert-actions">
+          <button class="primary" id="convertButton" type="button">変換する</button>
+        </div>
+        <div id="convertStatus" class="hidden" role="status"></div>
+        <div id="convertReport" class="hidden"></div>
+        <div class="convert-actions hidden" id="convertedActions">
+          <button class="primary" id="startConverted" type="button">このまま解く</button>
+          <button class="secondary" id="downloadConverted" type="button">模試データZIPをダウンロード</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="openPane" class="hidden">
+      <p>変換済みの模試データ（ZIPファイル、または出力フォルダ）を選ぶと、すぐに模試が始まります。</p>
+      <div class="open-actions">
+        <button class="primary" id="chooseZip" type="button">ZIPファイルを選ぶ</button>
+        <button class="secondary" id="chooseFolder" type="button">フォルダを選ぶ</button>
+      </div>
+      <input id="zipInput" type="file" accept=".zip,application/zip" hidden>
+      <input id="folderInput" type="file" webkitdirectory directory multiple hidden>
+      <div class="drop-zone" id="dropZone">
+        <p><strong>ここにZIPファイルやフォルダをドラッグ＆ドロップ</strong></p>
+        <p class="small">パソコンではドラッグ＆ドロップも使えます</p>
+      </div>
+    </div>
+    <p class="small">変換にはPDF表示部品（pdf.js）をネットから読み込むため、変換時だけネット接続が必要です。模試データを解くだけならネットは要りません。</p>
     <div id="loadError" class="hidden" role="alert"></div>
   </section>
 
@@ -389,7 +513,8 @@
       </div>
       <div class="side-actions">
         <button class="primary" id="finishButton" type="button">終了して採点する</button>
-        <button class="secondary" id="changeFolderButton" type="button">別のフォルダを開く</button>
+        <button class="secondary" id="downloadZipButton" type="button">模試データZIPをダウンロード</button>
+        <button class="secondary" id="changeFolderButton" type="button">最初に戻る</button>
       </div>
       <p class="small" id="sourceText"></p>
     </aside>
@@ -405,10 +530,499 @@
     <div class="result-list" id="resultList"></div>
     <div class="result-actions">
       <button class="primary" id="retryButton" type="button">もう一度解く</button>
-      <button class="secondary" id="resultChangeFolderButton" type="button">別のフォルダを開く</button>
+      <button class="secondary" id="resultDownloadZipButton" type="button">模試データZIPをダウンロード</button>
+      <button class="secondary" id="resultChangeFolderButton" type="button">最初に戻る</button>
     </div>
   </section>
 </main>
+
+<script>
+/* pdf-cbt-core:start
+ブラウザ変換のコアロジック（pdf_cbt.py の検出・正解抽出・切り出し形状の移植）。
+DOMに依存しない純粋関数だけを置く。 */
+globalThis.PdfCbtCore = (() => {
+'use strict';
+
+const toHalfWidthDigits = value => String(value).replace(/[０-９]/g,
+ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+
+// pages: [{page, pw, ph, items: [{str, x, y, x2}]}]
+// x/y/x2 はpt、原点は左上、yは行の上端目安。
+function linesFromPages(pages) {
+const lines = [];
+for (const pg of pages) {
+const items = pg.items
+.filter(item => item.str && item.str.trim()!== '')
+.sort((a, b) => a.y - b.y || a.x - b.x);
+const pageLines = [];
+for (const item of items) {
+let line = null;
+for (let i = pageLines.length - 1; i >= Math.max(0, pageLines.length - 4); i--) {
+if (Math.abs(pageLines[i].y - item.y) < 3) { line = pageLines[i]; break;}
+}
+if (!line) {
+line = { page: pg.page, pw: pg.pw, ph: pg.ph, y: item.y, items: []};
+pageLines.push(line);
+}
+line.items.push(item);
+}
+for (const line of pageLines) {
+line.items.sort((a, b) => a.x - b.x);
+line.x = line.items[0].x;
+line.text = line.items.map(item => item.str).join('');
+let spaced = line.items[0].str;
+for (let i = 1; i < line.items.length; i++) {
+if (line.items[i].x - line.items[i - 1].x2 > 4) spaced += ' ';
+spaced += line.items[i].str;
+}
+line.spaced = spaced;
+lines.push(line);
+}
+}
+lines.sort((a, b) => a.page - b.page || a.y - b.y);
+return lines;
+}
+
+function wordsFromPages(pages) {
+const words = [];
+for (const pg of pages) {
+for (const item of pg.items) {
+if (!item.str || item.str.trim() === '') continue;
+const width = Math.max(0, item.x2 - item.x);
+const perChar = item.str.length? width / item.str.length: 0;
+let offset = 0;
+for (const token of item.str.split(/(\s+)/)) {
+if (token && token.trim()!== '') {
+words.push({
+page: pg.page, pw: pg.pw,
+x: item.x + perChar * offset,
+x2: item.x + perChar * (offset + token.length),
+y: item.y, w: token
+});
+}
+offset += token.length;
+}
+}
+}
+return words;
+}
+
+const HEAD_RES = [
+/^\u3010問([0-9０-９]{1,3})\u3011/, // 宅建
+/^第([0-9０-９]{1,2})問(?![0-9０-９])/, // 共通テスト大問
+/^問\s*([０-９]{1,3}|[0-9]{1,3})(?![０-９])/ // IPA式・神奈川式（行頭）
+];
+
+function detectStarts(lines) {
+const starts = [];
+const digitsOnly = /^[0-9０-９]{1,3}$/;
+for (const line of lines) {
+  if (line.x >= line.pw * 0.25) continue; // ヘッダは左マージン
+  const items = line.items.map(item => item.str.trim()).filter(Boolean);
+  let q = null;
+  if (items.length >= 3 && items[0] === '\u3010問' && digitsOnly.test(items[1]) &&
+      items[2].startsWith('\u3011')) {
+    q = parseInt(toHalfWidthDigits(items[1]), 10); // 宅建（項目分割）
+  } else if (items.length >= 3 && items[0] === '第' && digitsOnly.test(items[1]) &&
+      items[2].startsWith('問')) {
+    q = parseInt(toHalfWidthDigits(items[1]), 10); // 共通テスト大問（項目分割）
+  } else if (items.length >= 2 && items[0] === '問' && digitsOnly.test(items[1])) {
+    q = parseInt(toHalfWidthDigits(items[1]), 10); // IPA式（項目分割）
+  } else {
+    // 行テキストでのフォールバック。全角数字と半角数字の連なりを分けて読む
+    // （「問７1Gバイト」のような本文先頭の数字を巻き込まないため）
+    const text = line.text.replace(/^[\s　]+/, '');
+    for (const re of HEAD_RES) {
+      const m = re.exec(text);
+      if (m) { q = parseInt(toHalfWidthDigits(m[1]), 10); break; }
+    }
+  }
+  if (q !== null && Number.isFinite(q)) {
+    starts.push({ q, page: line.page, y_pt: line.y });
+  }
+}
+const dedup = [];
+for (const s of starts) {
+  const prev = dedup[dedup.length - 1];
+  if (prev && s.q === prev.q && s.page === prev.page) continue;
+  dedup.push(s);
+}
+return dedup;
+}
+
+function validateStarts(starts, expected) {
+const problems = [];
+if (!starts ||!starts.length) return ['検出ゼロ'];
+const qs = starts.map(s => s.q);
+if (expected && qs.length!== expected) {
+problems.push(`検出数 ${qs.length}!= 期待 ${expected}`);
+}
+if (qs.some((q, i) => i > 0 && q < qs[i - 1])) {
+problems.push('問題番号が単調増加でない');
+}
+if (expected) {
+const missing = [];
+for (let q = 1; q <= expected; q++) if (!qs.includes(q)) missing.push(q);
+if (missing.length) problems.push(`欠落: ${missing.join(', ')}`);
+}
+return problems;
+}
+
+// 注意事項中の「問7まで」等の誤検出を除き、1..expected の連番部分列を拾う
+function repairStarts(starts, expected) {
+let problems = validateStarts(starts, expected);
+let repaired = false;
+if (problems.length && starts && starts.length && expected) {
+const seq = [];
+let want = 1;
+for (const s of starts) {
+if (s.q === want) { seq.push(s); want++;}
+}
+if (seq.length === expected) {
+starts = seq;
+problems = [];
+repaired = true;
+}
+}
+return { starts, problems, repaired};
+}
+
+// 解答抽出（pdf_cbt.py の _answers_from_text 移植）
+// 戻り値: {answers: {q: {answer, field}}, style}
+function parseAnswers(lines, words) {
+const text = lines.map(line => line.spaced).join('\n');
+
+// (a) IPA式「問N ア [分野]」
+const pairs = [...text.matchAll(/問\s*(\d{1,3})\s+([アイウエ])(?:\s+([ＴＭＳ]))?/g)];
+if (pairs.length >= 5) {
+const answers = {};
+for (const m of pairs) {
+answers[Number(m[1])] = { answer: m[2], field: m[3] || null};
+}
+return { answers, style: 'ipa'};
+}
+
+// (c) 神奈川式 大問-小問「問N (ｱ) 4 2点...」（2段組みを座標で分離）
+if (/\([ｱ-ｵ]\)\s*\d+\s*\d+点/.test(text)) {
+const labels = [];
+const entries = [];
+for (const wd of words) {
+const col = wd.x < wd.pw / 2? 0: 1;
+if (wd.w === '問') {
+const cands = words.filter(other =>
+other.page === wd.page &&
+(other.x < other.pw / 2? 0: 1) === col &&
+Math.abs(other.y - wd.y) < 3 &&
+other.x - wd.x > 0 && other.x - wd.x < 20 &&
+/^\d{1,2}$/.test(other.w));
+if (cands.length) {
+cands.sort((a, b) => a.x - b.x);
+labels.push({ page: wd.page, col, y: wd.y, q: Number(cands[0].w)});
+}
+}
+const sm = /^\(([ｱ-ｵ])\)$/.exec(wd.w);
+if (sm) {
+const cands = words.filter(other =>
+other.page === wd.page &&
+(other.x < other.pw / 2? 0: 1) === col &&
+Math.abs(other.y - wd.y) < 6 &&
+other.x > wd.x &&
+/^\d+$/.test(other.w));
+if (cands.length) {
+cands.sort((a, b) => a.x - b.x);
+entries.push({ page: wd.page, col, y: wd.y, sub: sm[1], answer: cands[0].w});
+}
+}
+}
+const answers = {};
+const pageCols = [...new Set([...labels,...entries].map(e => `${e.page}:${e.col}`))];
+for (const key of pageCols) {
+const [page, col] = key.split(':').map(Number);
+const colLabels = labels
+.filter(l => l.page === page && l.col === col)
+.sort((a, b) => a.y - b.y)
+.map(l => l.q);
+const colEntries = entries
+.filter(e => e.page === page && e.col === col)
+.sort((a, b) => a.y - b.y);
+const groups = [];
+for (const entry of colEntries) {
+if (entry.sub === 'ｱ' ||!groups.length) groups.push([]);
+groups[groups.length - 1].push({ sub: entry.sub, answer: entry.answer});
+}
+colLabels.forEach((q, i) => {
+if (groups[i]) answers[q] = { answer: groups[i], field: null};
+});
+}
+if (Object.keys(answers).length) return { answers, style: 'daimon-shomon'};
+}
+
+// (b) 宅建式「問１ 問２...」行と、その近くの正解番号だけの行
+const textLines = lines.map(line => toHalfWidthDigits(line.spaced));
+const answers = {};
+textLines.forEach((line, i) => {
+const heads = [...line.matchAll(/問\s*(\d{1,3})/g)].map(m => Number(m[1]));
+if (heads.length >= 5) {
+for (let j = i + 1; j < Math.min(i + 5, textLines.length); j++) {
+const nums = [...textLines[j].matchAll(/\b([1-9])\b/g)].map(m => m[1]);
+if (nums.length === heads.length) {
+heads.forEach((h, k) => { answers[h] = { answer: nums[k], field: null};});
+break;
+}
+}
+}
+});
+if (Object.keys(answers).length) return { answers, style: 'takken-table'};
+
+return { answers: {}, style: 'unknown'};
+}
+
+// 切り出し区間（pt座標）。pdf_cbt.py crop_questions の形状移植。
+// pageSizes: [{pw, ph}]（1ページ目から順）
+// 戻り値: [{q, segments: [{page, y0, y1}]}]（y0/y1はpt、x0はページ幅比で別途）
+function computeSegments(starts, pageSizes, lastPage) {
+const topMargin = 16 * 72 / 200;
+const bottomGap = 20 * 72 / 200;
+const minStartY = Math.min(...starts.map(s => s.y_pt));
+const headY = Math.min(120 * 72 / 200, Math.max(0, minStartY - topMargin));
+return starts.map((s, i) => {
+const p = s.page;
+const footerY = pageSizes[p - 1].ph * 0.933;
+const nxt = starts[i + 1] || null;
+const y0 = Math.max(0, s.y_pt - topMargin);
+const segments = [];
+if (nxt && nxt.page === p) {
+segments.push({ page: p, y0, y1: nxt.y_pt - bottomGap});
+} else {
+segments.push({ page: p, y0, y1: footerY});
+if (nxt) {
+let cp = p + 1;
+while (cp < nxt.page) {
+segments.push({ page: cp, y0: headY, y1: pageSizes[cp - 1].ph * 0.933});
+cp++;
+}
+if (cp === nxt.page) {
+segments.push({ page: cp, y0: headY, y1: nxt.y_pt - bottomGap});
+}
+} else if (lastPage && lastPage > p) {
+for (let cp = p + 1; cp <= Math.min(lastPage, pageSizes.length); cp++) {
+segments.push({ page: cp, y0: headY, y1: pageSizes[cp - 1].ph * 0.933});
+}
+}
+}
+return { q: s.q, segments};
+});
+}
+
+// インク行による上下余白トリム範囲（px）。dataはRGBA。
+function trimRange(data, width, height) {
+const coreWidth = width > 200? width - 52: width;
+let first = -1;
+let last = -1;
+for (let y = 0; y < height; y++) {
+let ink = 0;
+const rowStart = y * width * 4;
+for (let x = 0; x < coreWidth; x++) {
+const i = rowStart + x * 4;
+const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+if (lum < 140) {
+ink++;
+if (ink >= 8) break;
+}
+}
+if (ink >= 8) {
+if (first < 0) first = y;
+last = y;
+}
+}
+if (first < 0) return null;
+return {
+top: first > 8? first - 6: 0,
+bottom: Math.min(height, last + 26)
+};
+}
+
+function buildExamData(options) {
+const { title, source, expected, minutes, passScore, starts, answers} = options;
+const fieldNames = options.fieldNames || {};
+const missingAnswers = [];
+const questions = starts.map(s => {
+const entry = { q: s.q, img: `images/q${String(s.q).padStart(2, '0')}.jpg`};
+const found = answers[s.q];
+if (found) {
+entry.answer = found.answer;
+if (found.field) {
+entry.field = found.field.replace(/[ＴＭＳ]/g,
+ch => ({ 'Ｔ': 'T', 'Ｍ': 'M', 'Ｓ': 'S'}[ch]));
+if (fieldNames[found.field]) entry.fieldName = fieldNames[found.field];
+}
+} else {
+missingAnswers.push(s.q);
+}
+return entry;
+});
+return {
+data: {
+exam: {
+title,
+source: source || '',
+full: {
+questions: expected?? null,
+minutes: minutes?? null,
+passScore: passScore?? null
+}
+},
+questions
+},
+missingAnswers
+};
+}
+
+// ---- ZIP（store方式で書く／store+deflateを読む） ----
+const CRC_TABLE = (() => {
+const table = new Uint32Array(256);
+for (let n = 0; n < 256; n++) {
+let c = n;
+for (let k = 0; k < 8; k++) c = c & 1? 0xEDB88320 ^ (c >>> 1): c >>> 1;
+table[n] = c >>> 0;
+}
+return table;
+})();
+
+function crc32(bytes) {
+let crc = 0xFFFFFFFF;
+for (let i = 0; i < bytes.length; i++) {
+crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+}
+return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+// files: [{name, data: Uint8Array}]
+function makeZipStore(files) {
+const encoder = new TextEncoder();
+const chunks = [];
+const central = [];
+let offset = 0;
+const now = new Date();
+const dosTime = ((now.getHours() & 31) << 11) |
+((now.getMinutes() & 63) << 5) | ((now.getSeconds() >> 1) & 31);
+const dosDate = (((now.getFullYear() - 1980) & 127) << 9) |
+(((now.getMonth() + 1) & 15) << 5) | (now.getDate() & 31);
+for (const file of files) {
+const nameBytes = encoder.encode(file.name);
+const crc = crc32(file.data);
+const local = new DataView(new ArrayBuffer(30));
+local.setUint32(0, 0x04034b50, true);
+local.setUint16(4, 20, true);
+local.setUint16(6, 0x0800, true); // UTF-8
+local.setUint16(8, 0, true); // store
+local.setUint16(10, dosTime, true);
+local.setUint16(12, dosDate, true);
+local.setUint32(14, crc, true);
+local.setUint32(18, file.data.length, true);
+local.setUint32(22, file.data.length, true);
+local.setUint16(26, nameBytes.length, true);
+local.setUint16(28, 0, true);
+chunks.push(new Uint8Array(local.buffer), nameBytes, file.data);
+
+const cen = new DataView(new ArrayBuffer(46));
+cen.setUint32(0, 0x02014b50, true);
+cen.setUint16(4, 20, true);
+cen.setUint16(6, 20, true);
+cen.setUint16(8, 0x0800, true);
+cen.setUint16(10, 0, true);
+cen.setUint16(12, dosTime, true);
+cen.setUint16(14, dosDate, true);
+cen.setUint32(16, crc, true);
+cen.setUint32(20, file.data.length, true);
+cen.setUint32(24, file.data.length, true);
+cen.setUint16(28, nameBytes.length, true);
+cen.setUint32(42, offset, true);
+central.push(new Uint8Array(cen.buffer), nameBytes);
+offset += 30 + nameBytes.length + file.data.length;
+}
+const centralSize = central.reduce((sum, chunk) => sum + chunk.length, 0);
+const end = new DataView(new ArrayBuffer(22));
+end.setUint32(0, 0x06054b50, true);
+end.setUint16(8, files.length, true);
+end.setUint16(10, files.length, true);
+end.setUint32(12, centralSize, true);
+end.setUint32(16, offset, true);
+const all = [...chunks,...central, new Uint8Array(end.buffer)];
+const total = all.reduce((sum, chunk) => sum + chunk.length, 0);
+const out = new Uint8Array(total);
+let pos = 0;
+for (const chunk of all) { out.set(chunk, pos); pos += chunk.length;}
+return out;
+}
+
+// inflateRaw: async (Uint8Array) => Uint8Array（deflate用。storeだけなら不要）
+async function extractZip(buffer, inflateRaw) {
+const bytes = buffer instanceof Uint8Array? buffer: new Uint8Array(buffer);
+const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+let eocd = -1;
+for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65536); i--) {
+if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break;}
+}
+if (eocd < 0) throw new Error('ZIPファイルとして読めませんでした。');
+const count = view.getUint16(eocd + 10, true);
+let pos = view.getUint32(eocd + 16, true);
+const decoder = new TextDecoder('utf-8');
+const entries = [];
+for (let n = 0; n < count; n++) {
+if (view.getUint32(pos, true)!== 0x02014b50) {
+throw new Error('ZIPファイルの中身が壊れています。');
+}
+const method = view.getUint16(pos + 10, true);
+const compressedSize = view.getUint32(pos + 20, true);
+const nameLength = view.getUint16(pos + 28, true);
+const extraLength = view.getUint16(pos + 30, true);
+const commentLength = view.getUint16(pos + 32, true);
+const localOffset = view.getUint32(pos + 42, true);
+const name = decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLength));
+pos += 46 + nameLength + extraLength + commentLength;
+if (name.endsWith('/')) continue;
+if (view.getUint32(localOffset, true)!== 0x04034b50) {
+throw new Error('ZIPファイルの中身が壊れています。');
+}
+const localNameLength = view.getUint16(localOffset + 26, true);
+const localExtraLength = view.getUint16(localOffset + 28, true);
+const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+let data;
+if (method === 0) {
+data = new Uint8Array(compressed);
+} else if (method === 8) {
+if (!inflateRaw) {
+throw new Error('このブラウザでは圧縮されたZIPを解凍できません。');
+}
+data = await inflateRaw(new Uint8Array(compressed));
+} else {
+throw new Error(`未対応のZIP圧縮方式です（方式${method}）。`);
+}
+entries.push({ name, data});
+}
+return entries;
+}
+
+return {
+toHalfWidthDigits,
+linesFromPages,
+wordsFromPages,
+detectStarts,
+validateStarts,
+repairStarts,
+parseAnswers,
+computeSegments,
+trimRange,
+buildExamData,
+crc32,
+makeZipStore,
+extractZip
+};
+})();
+/* pdf-cbt-core:end */
+</script>
 
 <script>
 (() => {
@@ -546,6 +1160,7 @@
     const normalized = entries
       .filter(entry => entry && entry.file)
       .map(entry => ({ file: entry.file, path: normalizePath(entry.path || entry.file.webkitRelativePath || entry.file.name) }));
+    currentEntries = normalized;
     const candidates = normalized
       .filter(entry => basename(entry.path).toLowerCase() === 'questions.json')
       .sort((a, b) => a.path.split('/').length - b.path.split('/').length || a.path.localeCompare(b.path));
@@ -903,7 +1518,7 @@
     const correctUnits = grades.reduce((sum, g) => sum + g.correct, 0);
     const percent = totalUnits ? (correctUnits / totalUnits) * 100 : null;
     const passScore = Number(data?.exam?.full?.passScore);
-    const hasPassScore = Number.isFinite(passScore) && percent !== null;
+    const hasPassScore = data?.exam?.full?.passScore != null && Number.isFinite(passScore) && percent !== null;
     const passed = hasPassScore ? percent >= passScore : null;
     const elapsed = startedAt ? Date.now() - startedAt : 0;
 
@@ -990,8 +1605,8 @@
   }
 
   $('chooseFolder').addEventListener('click', openFolderPicker);
-  $('changeFolderButton').addEventListener('click', openFolderPicker);
-  $('resultChangeFolderButton').addEventListener('click', openFolderPicker);
+  $('changeFolderButton').addEventListener('click', () => showHome('open'));
+  $('resultChangeFolderButton').addEventListener('click', () => showHome('open'));
   folderInput.addEventListener('change', async () => {
     try {
       const entries = [...folderInput.files].map(file => ({
@@ -1000,9 +1615,7 @@
       }));
       await loadEntries(entries);
     } catch (error) {
-      loader.classList.remove('hidden');
-      examSection.classList.add('hidden');
-      resultSection.classList.add('hidden');
+      showHome('open');
       showError(error.message || 'フォルダを読めませんでした。');
     }
   });
@@ -1023,12 +1636,16 @@
   }
   window.addEventListener('drop', async event => {
     try {
+      const droppedFiles = [...(event.dataTransfer.files || [])];
+      const zipFile = droppedFiles.find(file => /\.zip$/i.test(file.name));
+      if (zipFile && droppedFiles.length === 1) {
+        await loadZipFile(zipFile);
+        return;
+      }
       const entries = await entriesFromDataTransfer(event.dataTransfer);
       await loadEntries(entries);
     } catch (error) {
-      loader.classList.remove('hidden');
-      examSection.classList.add('hidden');
-      resultSection.classList.add('hidden');
+      showHome('open');
       showError(error.message || 'フォルダを読めませんでした。');
     }
   });
@@ -1067,6 +1684,435 @@
     if (event.key === 'ArrowLeft') $('prevButton').click();
     if (event.key === 'ArrowRight') $('nextButton').click();
   });
+
+// ===== ブラウザ変換・ZIP読み込み =====
+const Core = globalThis.PdfCbtCore;
+const PDFJS_VERSION = '4.10.38';
+const PDFJS_BASE = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}`;
+let pdfjsPromise = null;
+let currentEntries = null;
+let convertedEntries = null;
+let convertedZipName = 'pdf-cbt-exam.zip';
+let converting = false;
+
+function loadPdfJs() {
+if (!pdfjsPromise) {
+pdfjsPromise = import(`${PDFJS_BASE}/build/pdf.min.mjs`).then(pdfjs => {
+pdfjs.GlobalWorkerOptions.workerSrc = `${PDFJS_BASE}/build/pdf.worker.min.mjs`;
+return pdfjs;
+}).catch(error => {
+pdfjsPromise = null;
+throw new Error('PDF表示部品（pdf.js）を読み込めませんでした。ネット接続を確認して、もう一度試してください。');
+});
+}
+return pdfjsPromise;
+}
+
+async function openPdf(pdfjs, file) {
+const buffer = await file.arrayBuffer();
+try {
+return await pdfjs.getDocument({
+data: new Uint8Array(buffer),
+cMapUrl: `${PDFJS_BASE}/cmaps/`,
+cMapPacked: true,
+standardFontDataUrl: `${PDFJS_BASE}/standard_fonts/`
+}).promise;
+} catch (error) {
+if (error && error.name === 'PasswordException') {
+throw new Error(`「${file.name}」はパスワード付きPDFのため変換できません。`);
+}
+throw new Error(`「${file.name}」をPDFとして開けませんでした。`);
+}
+}
+
+// 全ページの文字座標を集める。戻り値: {doc, pages, lines, words, pageSizes}
+async function extractPdfText(pdfjs, file, onProgress) {
+const doc = await openPdf(pdfjs, file);
+const pages = [];
+for (let p = 1; p <= doc.numPages; p++) {
+const page = await doc.getPage(p);
+const viewport = page.getViewport({ scale: 1});
+const textContent = await page.getTextContent();
+const items = [];
+for (const item of textContent.items) {
+if (item.str === undefined) continue;
+const height = item.height || Math.abs(item.transform[3]) || 10;
+items.push({
+str: item.str,
+x: item.transform[4],
+x2: item.transform[4] + item.width,
+// transform[5]はベースライン。行の上端目安に直す
+y: viewport.height - item.transform[5] - height * 0.85
+});
+}
+pages.push({ page: p, pw: viewport.width, ph: viewport.height, items});
+if (onProgress) onProgress(p, doc.numPages);
+}
+return {
+doc,
+pages,
+lines: Core.linesFromPages(pages),
+words: Core.wordsFromPages(pages),
+pageSizes: pages.map(pg => ({ pw: pg.pw, ph: pg.ph}))
+};
+}
+
+function setConvertStatus(message) {
+const el = $('convertStatus');
+el.textContent = message;
+el.classList.toggle('hidden',!message);
+}
+
+function showConvertReport(message, kind) {
+const el = $('convertReport');
+el.textContent = message;
+el.className = kind || '';
+el.classList.remove('hidden');
+}
+
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+
+async function renderPageCanvas(doc, pageNumber, scale) {
+const page = await doc.getPage(pageNumber);
+const viewport = page.getViewport({ scale});
+const canvas = document.createElement('canvas');
+canvas.width = Math.ceil(viewport.width);
+canvas.height = Math.ceil(viewport.height);
+const ctx = canvas.getContext('2d', { willReadFrequently: true});
+ctx.fillStyle = '#fff';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+await page.render({ canvasContext: ctx, viewport}).promise;
+return canvas;
+}
+
+function cropStrip(pageCanvas, segment, pageSize, scale) {
+const x0 = Math.floor(pageCanvas.width * 0.063);
+const y0 = Math.max(0, Math.floor(segment.y0 * scale));
+const y1 = Math.min(pageCanvas.height, Math.ceil(segment.y1 * scale));
+if (y1 <= y0) return null;
+const width = pageCanvas.width - x0;
+const height = y1 - y0;
+const strip = document.createElement('canvas');
+strip.width = width;
+strip.height = height;
+const ctx = strip.getContext('2d', { willReadFrequently: true});
+ctx.fillStyle = '#fff';
+ctx.fillRect(0, 0, width, height);
+ctx.drawImage(pageCanvas, x0, y0, width, height, 0, 0, width, height);
+// 余白トリム
+try {
+const imageData = ctx.getImageData(0, 0, width, height);
+const range = Core.trimRange(imageData.data, width, height);
+if (!range) return null;
+if (range.top > 0 || range.bottom < height) {
+const trimmed = document.createElement('canvas');
+trimmed.width = width;
+trimmed.height = range.bottom - range.top;
+const tctx = trimmed.getContext('2d');
+tctx.fillStyle = '#fff';
+tctx.fillRect(0, 0, trimmed.width, trimmed.height);
+tctx.drawImage(strip, 0, range.top, width, trimmed.height, 0, 0, width, trimmed.height);
+return trimmed;
+}
+} catch (error) {
+// トリムできなくても切り出し自体は使う
+}
+return strip;
+}
+
+function inkRatio(canvas) {
+try {
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+let ink = 0;
+let total = 0;
+for (let i = 0; i < data.length; i += 16) {
+total++;
+const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+if (lum < 140) ink++;
+}
+return total ? ink / total : 0;
+} catch (error) {
+return 1;
+}
+}
+
+function canvasToJpegBlob(canvas) {
+return new Promise((resolve, reject) => {
+canvas.toBlob(blob => blob? resolve(blob): reject(new Error('問題画像を作れませんでした。')), 'image/jpeg', 0.85);
+});
+}
+
+async function convertPdf() {
+if (converting) return;
+clearError();
+$('convertReport').classList.add('hidden');
+$('convertedActions').classList.add('hidden');
+const qsFile = $('qsInput').files[0];
+const samePdf = $('samePdf').checked;
+const ansFile = samePdf? qsFile: $('ansInput').files[0];
+if (!qsFile) { showError('問題PDFを選んでください。'); return;}
+if (!ansFile) { showError('解答PDFを選ぶか、「問題と解答が同じPDF」にチェックを入れてください。'); return;}
+const title = $('convertTitle').value.trim() || qsFile.name.replace(/\.pdf$/i, '');
+const questionsInput = parseInt($('convertQuestions').value, 10);
+const minutesInput = parseInt($('convertMinutes').value, 10);
+const passInput = parseInt($('convertPass').value, 10);
+const lastPageInput = parseInt($('convertLastPage').value, 10);
+
+converting = true;
+$('convertButton').disabled = true;
+try {
+setConvertStatus('PDF表示部品を読み込んでいます…');
+const pdfjs = await loadPdfJs();
+
+setConvertStatus('解答PDFを読んでいます…');
+await nextFrame();
+const ansExtract = await extractPdfText(pdfjs, ansFile);
+const { answers, style} = Core.parseAnswers(ansExtract.lines, ansExtract.words);
+const answerCount = Object.keys(answers).length;
+const expected = Number.isFinite(questionsInput) && questionsInput > 0
+? questionsInput
+: (answerCount? Math.max(...Object.keys(answers).map(Number)): null);
+
+setConvertStatus('問題PDFの文字を読んでいます…');
+await nextFrame();
+const qsExtract = samePdf && ansFile === qsFile
+? ansExtract
+: await extractPdfText(pdfjs, qsFile, (p, total) => {
+if (p % 5 === 0) setConvertStatus(`問題PDFの文字を読んでいます… ${p}/${total}ページ`);
+});
+
+const detected = Core.detectStarts(qsExtract.lines);
+const { starts, problems, repaired} = Core.repairStarts(detected, expected);
+if (!starts.length) {
+throw new Error(
+'問題の開始位置（「問1」「\u3010問1\u3011」「第1問」など）を検出できませんでした。\n' +
+'画像だけのPDF（スキャンした過去問など）はブラウザ版では未対応です。' +
+'テキストが入っている公式PDFで試してください。');
+}
+
+const scale = 200 / 72;
+const segmentPlan = Core.computeSegments(
+starts, qsExtract.pageSizes,
+Number.isFinite(lastPageInput) && lastPageInput > 0? lastPageInput: null);
+const stripsByQuestion = new Map(segmentPlan.map(plan => [plan.q, []]));
+const neededPages = [...new Set(segmentPlan.flatMap(plan => plan.segments.map(s => s.page)))]
+.sort((a, b) => a - b);
+let rendered = 0;
+let renderSuspect = false;
+for (const pageNumber of neededPages) {
+rendered++;
+setConvertStatus(`問題画像を切り出しています… ${rendered}/${neededPages.length}ページ`);
+await nextFrame();
+const pageCanvas = await renderPageCanvas(qsExtract.doc, pageNumber, scale);
+if (qsExtract.pages[pageNumber - 1].items.length > 50 && inkRatio(pageCanvas) < 0.0015) {
+renderSuspect = true;
+}
+for (const plan of segmentPlan) {
+for (const segment of plan.segments) {
+if (segment.page!== pageNumber) continue;
+const strip = cropStrip(pageCanvas, segment, qsExtract.pageSizes[pageNumber - 1], scale);
+if (strip) stripsByQuestion.get(plan.q).push(strip);
+}
+}
+pageCanvas.width = 0;
+pageCanvas.height = 0;
+}
+
+const { data: examData, missingAnswers} = Core.buildExamData({
+title,
+source: '',
+expected: expected?? starts.length,
+minutes: Number.isFinite(minutesInput) && minutesInput > 0? minutesInput: null,
+passScore: Number.isFinite(passInput)? passInput: null,
+starts,
+answers
+});
+
+const entries = [];
+const emptyCrops = [];
+for (const plan of segmentPlan) {
+const strips = stripsByQuestion.get(plan.q);
+if (!strips.length) { emptyCrops.push(plan.q); continue;}
+const width = Math.max(...strips.map(s => s.width));
+const height = strips.reduce((sum, s) => sum + s.height, 0) + 12 * (strips.length - 1);
+const canvas = document.createElement('canvas');
+canvas.width = width;
+canvas.height = height;
+const ctx = canvas.getContext('2d');
+ctx.fillStyle = '#fff';
+ctx.fillRect(0, 0, width, height);
+let y = 0;
+for (const strip of strips) {
+ctx.drawImage(strip, 0, y);
+y += strip.height + 12;
+strip.width = 0;
+strip.height = 0;
+}
+const blob = await canvasToJpegBlob(canvas);
+const name = `q${String(plan.q).padStart(2, '0')}.jpg`;
+entries.push({
+file: new File([blob], name, { type: 'image/jpeg'}),
+path: `images/${name}`
+});
+}
+const report = {
+mode: 'browser-pdfjs',
+answer_style: style,
+expected: expected?? starts.length,
+detected: starts.length,
+problems,
+answers_parsed: answerCount,
+missing_answers: missingAnswers,
+empty_crops: emptyCrops,
+starts
+};
+entries.push({
+file: new File([JSON.stringify(examData, null, 1)], 'questions.json', { type: 'application/json'}),
+path: 'questions.json'
+});
+entries.push({
+file: new File([JSON.stringify(report, null, 1)], 'report.json', { type: 'application/json'}),
+path: 'report.json'
+});
+
+convertedEntries = entries;
+convertedZipName = `${title.replace(/[\\/:*?"<>|]/g, '_') || 'pdf-cbt-exam'}.zip`;
+setConvertStatus('');
+
+const lines = [
+`変換できました：問題 ${starts.length}問${expected? `（期待 ${expected}問）`: ''}／正解 ${answerCount}問分（形式：${style}）`
+];
+if (repaired) lines.push('注意事項などにあった「問N」の誤検出は、連番チェックで自動的に除きました。');
+if (problems.length) lines.push(`⚠ ${problems.join('／')}`);
+if (missingAnswers.length) lines.push(`⚠ 正解が見つからなかった問題：${missingAnswers.join(', ')}（採点対象外になります）`);
+if (emptyCrops.length) lines.push(`⚠ 画像を切り出せなかった問題：${emptyCrops.join(', ')}`);
+if (style === 'unknown') lines.push('⚠ 正解表の形式を判別できませんでした。正解なしで解く形になります。');
+if (renderSuspect) lines.push('⚠ 問題画像に文字がほとんど写っていないページがあります。ブラウザのPDF描画で日本語が出ていない可能性があります。画像を確認してください。');
+const hasWarning = problems.length || missingAnswers.length || emptyCrops.length || style === 'unknown' || renderSuspect;
+showConvertReport(lines.join('\n'), hasWarning? 'warn': 'ok');
+$('convertedActions').classList.remove('hidden');
+} catch (error) {
+setConvertStatus('');
+showError(error.message || '変換に失敗しました。');
+} finally {
+converting = false;
+$('convertButton').disabled = false;
+}
+}
+
+async function inflateRaw(bytes) {
+if (typeof DecompressionStream === 'undefined') {
+throw new Error('このブラウザでは圧縮されたZIPを解凍できません。');
+}
+const stream = new Blob([bytes]).stream()
+.pipeThrough(new DecompressionStream('deflate-raw'));
+return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function entriesFromZipFile(file) {
+const buffer = await file.arrayBuffer();
+const extracted = await Core.extractZip(buffer, inflateRaw);
+return extracted.map(entry => ({
+file: new File([entry.data], basename(entry.name)),
+path: normalizePath(entry.name)
+}));
+}
+
+async function loadZipFile(file) {
+const entries = await entriesFromZipFile(file);
+convertedEntries = entries;
+convertedZipName = file.name || 'pdf-cbt-exam.zip';
+await loadEntries(entries);
+}
+
+async function downloadZip() {
+const source = convertedEntries || currentEntries;
+if (!source ||!source.length) {
+window.alert('ダウンロードできる模試データがありません。');
+return;
+}
+const files = [];
+for (const entry of source) {
+const path = normalizePath(entry.path || entry.file.name);
+if (!path || path.endsWith('/')) continue;
+files.push({ name: path, data: new Uint8Array(await entry.file.arrayBuffer())});
+}
+const zipBytes = Core.makeZipStore(files);
+const blob = new Blob([zipBytes], { type: 'application/zip'});
+const url = URL.createObjectURL(blob);
+const a = document.createElement('a');
+a.href = url;
+a.download = convertedZipName || 'pdf-cbt-exam.zip';
+document.body.appendChild(a);
+a.click();
+a.remove();
+setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function showHome(mode) {
+examSection.classList.add('hidden');
+resultSection.classList.add('hidden');
+loader.classList.remove('hidden');
+$('examTitle').textContent = '';
+$('timer').textContent = '';
+const convert = mode!== 'open';
+$('convertPane').classList.toggle('hidden',!convert);
+$('openPane').classList.toggle('hidden', convert);
+$('tabConvert').setAttribute('aria-selected', String(convert));
+$('tabOpen').setAttribute('aria-selected', String(!convert));
+window.scrollTo({ top: 0});
+}
+
+function bindFilePick(buttonId, inputId, nameId) {
+$(buttonId).addEventListener('click', () => $(inputId).click());
+$(inputId).addEventListener('change', () => {
+const file = $(inputId).files[0];
+$(nameId).textContent = file? file.name: '未選択';
+if (inputId === 'qsInput' && file &&!$('convertTitle').value.trim()) {
+$('convertTitle').value = file.name.replace(/\.pdf$/i, '');
+}
+});
+}
+bindFilePick('chooseQs', 'qsInput', 'qsName');
+bindFilePick('chooseAns', 'ansInput', 'ansName');
+$('samePdf').addEventListener('change', () => {
+const same = $('samePdf').checked;
+$('chooseAns').disabled = same;
+$('ansName').textContent = same
+? '問題PDFと同じファイルを使います'
+: ($('ansInput').files[0]?.name || '未選択');
+});
+$('convertButton').addEventListener('click', convertPdf);
+$('startConverted').addEventListener('click', async () => {
+if (!convertedEntries) return;
+try {
+await loadEntries(convertedEntries);
+} catch (error) {
+showError(error.message || '模試データを開けませんでした。');
+}
+});
+$('downloadConverted').addEventListener('click', downloadZip);
+$('downloadZipButton').addEventListener('click', downloadZip);
+$('resultDownloadZipButton').addEventListener('click', downloadZip);
+$('tabConvert').addEventListener('click', () => showHome('convert'));
+$('tabOpen').addEventListener('click', () => showHome('open'));
+$('chooseZip').addEventListener('click', () => {
+$('zipInput').value = '';
+$('zipInput').click();
+});
+$('zipInput').addEventListener('change', async () => {
+const file = $('zipInput').files[0];
+if (!file) return;
+try {
+clearError();
+await loadZipFile(file);
+} catch (error) {
+showHome('open');
+showError(error.message || 'ZIPファイルを読めませんでした。');
+}
+});
+
 })();
 </script>
 </body>
