@@ -9,20 +9,58 @@
 使う人が自分で入手した過去問PDFを、自分のパソコンで変換してください。
 生成物は個人学習用に留めること。
 
-## 使い方
+## 実行方法
+
+### 1. 準備
+
+Python 3.10以上で、依存パッケージを入れます。
 
 ```bash
-python3 pdf_cbt.py --qs 問題.pdf --ans 解答.pdf --out 出力dir --title "試験名" \
-[--questions 80] [--minutes 150] [--pass-score 60] [--source "出典表記"] \
-[--field-names '{"Ｔ":"テクノロジ系","Ｍ":"マネジメント系","Ｓ":"ストラテジ系"}']
+pip install pypdfium2 pillow numpy
 ```
 
-出力: `images/qNN.jpg`（問題ごとの切り出し画像）、`questions.json`、`report.json`（検出・QAレポート）
+- pypdfium2 が描画と文字抽出を担当します。日本語フォント未埋め込みのPDF
+  （宅建・共通テスト等）でも日本語が出るのはこれのおかげなので、入れてください。
+  無い場合は poppler-utils（pdftoppm / pdftotext）にフォールバックしますが、
+  環境によっては日本語が消えます。
+- 画像だけのPDF（スキャンした過去問など）の場合のみ、OCRも要ります。
+  tesseract（日本語データ付き）か、pip で入る rapidocr-onnxruntime のどちらか。
 
-依存: Pillow、numpy。描画・文字抽出は pypdfium2（pip、推奨）か poppler-utils
-（pdftoppm / pdftotext）のどちらか。日本語フォント未埋め込みPDF（宅建・共通テスト等）は
-popplerのCMapパックが無い環境では日本語が消えるため pypdfium2 が要る。
-画像のみのPDFでは OCR が必要（tesseract-ocr-jpn、無ければ rapidocr-onnxruntime にフォールバック）。
+### 2. 過去問PDFを用意する
+
+試験実施団体の公式サイトから、問題PDFと解答PDFをダウンロードします。
+問題と解答が同じPDFに入っている試験（宅建など）は、両方に同じファイルを指定すればOKです。
+
+### 3. 実行する
+
+```bash
+# 例：基本情報技術者試験 科目A
+python3 pdf_cbt.py --qs 問題.pdf --ans 解答.pdf --out out/fe --title "基本情報 科目A" --questions 60
+```
+
+- `--qs` 問題PDF、`--ans` 解答PDF、`--out` 出力先フォルダ、`--title` 試験名（必須）
+- `--questions` 問題数。省略すると解答PDFから推定します
+- `--minutes` 制限時間（分）、`--pass-score` 合格点、`--source` 出典表記（任意。模試データのメタ情報に入ります）
+- `--field-names` 分野コード→表示名のJSON（任意。例: `'{"Ｔ":"テクノロジ系","Ｍ":"マネジメント系","Ｓ":"ストラテジ系"}'`）
+- `--dpi` 切り出し画像の解像度（既定200）、`--last-page` 最終問題が続く最終ページ番号
+
+### 4. 結果を確認する
+
+出力先フォルダに3つできます。
+
+- `images/qNN.jpg` — 問題ごとの切り出し画像（ページ跨ぎの問題は縦に連結済み）
+- `questions.json` — 問題ごとの正解・分野
+- `report.json` — 検出レポート。**まずここを見てください。**
+  検出数が問題数と合っていれば変換成功です。合わない場合は、どの問が怪しいか書いてあります。
+
+### つまずいたら
+
+- **日本語が消える・文字化けする** → pypdfium2 が入っているか確認してください。
+  poppler経路だと、フォント未埋め込みPDFで日本語が消えることがあります。
+- **最終問題が途中で切れる** → `--last-page` で問題の最終ページ番号を指定してください
+  （正解表のページは含めないこと。既定では後続ページを巻き込まないよう開始ページで止めます）。
+- **検出数が問題数と合わない** → `report.json` の problems を見てください。
+  画像のみのPDFをOCRで読む経路では、誤検出・見落としが数件出ることがあります。
 
 ## 方式
 
