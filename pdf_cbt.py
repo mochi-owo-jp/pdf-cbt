@@ -17,6 +17,10 @@
   4. 解答PDFから正解を抽出 (pdftotext -layout、取れなければPDFiumの文字抽出。分野は任意)
   5. QAレポート (report.json) を出力: 検出数、欠落、大きな空白、選択肢の有無など
 
+解説付きPDF (問題ヘッダ「(N)」と【答え】/【解説】解説が交互に載るタイプ) にも対応:
+問題画像と解説画像 (images/eNN.jpg) を分けて切り出し、正解は解説文中の
+「正解は②」等から抽出する。questions.json に exp / choices が付く。
+
 依存: Pillow, numpy。描画・文字抽出は pypdfium2 (pip) か poppler-utils
 (pdftoppm/pdftotext) のどちらか。日本語フォント未埋め込みPDF (宅建・共通テスト等) は
 popplerのCMapパックが無い環境では日本語が消えるため pypdfium2 推奨。
@@ -242,6 +246,242 @@ def _answers_from_text(txt, ans_pdf):
     return {}, 'unknown'
 
 
+def lines_from_words(words):
+    """単語リストから行を復元する (pdftotext経路用)。pdfium_lines と同じ形"""
+    lines = []
+    by_page = {}
+    for wd in words:
+        by_page.setdefault(wd['page'], []).append(wd)
+    for page in sorted(by_page):
+        page_lines = []
+        for wd in sorted(by_page[page], key=lambda w: (w['y'], w['x'])):
+            for ln in page_lines[-4:]:
+                if abs(ln['y'] - wd['y']) < 3:
+                    ln['words'].append(wd)
+                    break
+            else:
+                page_lines.append({'page': page, 'pw': wd['pw'], 'y': wd['y'],
+                                   'words': [wd]})
+        for ln in page_lines:
+            ws = sorted(ln['words'], key=lambda w: w['x'])
+            ln['x'] = ws[0]['x']
+            ln['text'] = ''.join(w['w'] for w in ws)
+            spaced = ws[0]['w']
+            for prev, w in zip(ws, ws[1:]):
+                if w['x'] - prev['x2'] > 4:
+                    spaced += ' '
+                spaced += w['w']
+            ln['spaced'] = spaced
+            lines.append(ln)
+    lines.sort(key=lambda L: (L['page'], L['y']))
+    return lines
+
+
+def get_lines(pdf):
+    """行リスト。PDFium優先、無ければ pdftotext 単語から復元"""
+    lines = pdfium_lines(pdf)
+    if lines:
+        return lines
+    words = pdftotext_words(pdf)
+    return lines_from_words(words) if words else None
+
+
+# ---- 解説付きPDF (問と解説が交互に載るタイプ) ----
+# 対応形式: 問題ヘッダ「(N)」の直後に【答え】/【解説】マーカーで解説が続くもの。
+# 正解は解説文中の「正解は②」「正解は、３．」等から抽出する。
+EXP_MARKER_RE = re.compile(r'^【(?:答え|解説|解答・解説|解答)】')
+PAREN_HEAD_RE = re.compile(r'^\(([0-9０-９]{1,3})\)')
+INSTRUCTION_RE = re.compile(r'^【第[0-9０-９]{1,2}問】')
+FIELD_HEAD_RE = re.compile(r'^問題\s*[⑴-⒇(].*[〜～]')
+CIRCLED = '①②③④⑤⑥⑦⑧⑨'
+EXP_ANSWER_RE = re.compile(r'(?:正解|答え)は[、，]?\s*[『「]?\s*([①-⑨]|[0-9０-９])')
+
+
+def detect_explanation(lines):
+    """解説付きPDFの検出。戻り値: dict or None (player.html の移植)"""
+    if not lines:
+        return None
+    q_starts, exp_starts, instructions, field_heads = [], [], [], []
+    for ln in lines:
+        text = ln['text'].lstrip(' 　')
+        left = ln['x'] < ln['pw'] * 0.25
+        if left and EXP_MARKER_RE.match(text):
+            exp_starts.append({'page': ln['page'], 'y_pt': ln['y']})
+        elif left and INSTRUCTION_RE.match(text):
+            instructions.append({'page': ln['page'], 'y_pt': ln['y']})
+        elif FIELD_HEAD_RE.match(text):
+            field_heads.append({'page': ln['page'], 'y_pt': ln['y']})
+        elif left:
+            m = PAREN_HEAD_RE.match(text)
+            if m:
+                q_starts.append({'q': int(m.group(1).translate(FW)),
+                                 'page': ln['page'], 'y_pt': ln['y']})
+    if len(q_starts) < 5 or len(exp_starts) < 5:
+        return None
+
+    def pos(s):
+        return s['page'] * 100000 + s['y_pt']
+
+    events = sorted([dict(s, kind='q') for s in q_starts] +
+                    [dict(s, kind='e') for s in exp_starts], key=pos)
+    pairs, pending, orphans = [], None, 0
+    for ev in events:
+        if ev['kind'] == 'q':
+            if pending:
+                pairs.append({'start': pending, 'exp': None})
+            pending = ev
+        elif pending:
+            pairs.append({'start': pending, 'exp': ev})
+            pending = None
+        else:
+            orphans += 1
+    if pending:
+        pairs.append({'start': pending, 'exp': None})
+    paired = sum(1 for p in pairs if p['exp'])
+    if paired < max(len(q_starts), len(exp_starts)) * 0.8:
+        return None
+
+    problems = []
+    seen, dup = set(), []
+    for p in pairs:
+        if p['start']['q'] in seen:
+            dup.append(p['start']['q'])
+        seen.add(p['start']['q'])
+    if dup:
+        problems.append(f"問題番号の重複: {sorted(set(dup))}")
+    max_q = max(p['start']['q'] for p in pairs)
+    missing = [q for q in range(1, max_q + 1) if q not in seen]
+    if missing:
+        problems.append(f'欠落: {missing}')
+    no_exp = [p['start']['q'] for p in pairs if not p['exp']]
+    if no_exp:
+        problems.append(f'解説が見つからない問題: {no_exp}')
+    if orphans:
+        problems.append(f'対応する問題がない解説マーカー: {orphans}件')
+
+    sorted_lines = sorted(lines, key=lambda L: (L['page'], L['y']))
+
+    def block_text(frm, to):
+        return ''.join(l['text'] for l in sorted_lines
+                       if pos({'page': l['page'], 'y_pt': l['y']}) >= pos(frm)
+                       and (to is None or
+                            pos({'page': l['page'], 'y_pt': l['y']}) < pos(to)))
+
+    answers, choices_by_q, missing_answers = {}, {}, []
+    for i, pair in enumerate(pairs):
+        q = pair['start']['q']
+        next_q = pairs[i + 1]['start'] if i + 1 < len(pairs) else None
+        if pair['exp']:
+            m = EXP_ANSWER_RE.search(block_text(pair['exp'], next_q))
+            if m:
+                circled = CIRCLED.find(m.group(1))
+                answers[q] = {'answer': str(circled + 1) if circled >= 0
+                              else m.group(1).translate(FW), 'field': None}
+                if circled >= 0:
+                    choices_by_q[q] = 2  # ①②形式は○×問題
+            else:
+                missing_answers.append(q)
+        else:
+            missing_answers.append(q)
+        if q not in choices_by_q:
+            marks = set()
+            for l in sorted_lines:
+                lp = pos({'page': l['page'], 'y_pt': l['y']})
+                if lp < pos(pair['start']):
+                    continue
+                if pair['exp'] and lp >= pos(pair['exp']):
+                    break
+                if not pair['exp'] and next_q and lp >= pos(next_q):
+                    break
+                m = re.match(r'\s*([1-9])\)', l['text'])
+                if m:
+                    marks.add(int(m.group(1)))
+            if marks and max(marks) >= 2:
+                choices_by_q[q] = max(marks)
+    return {'pairs': pairs, 'instructions': instructions,
+            'field_heads': field_heads, 'answers': answers,
+            'choices_by_q': choices_by_q, 'missing_answers': missing_answers,
+            'problems': problems, 'max_q': max_q}
+
+
+def _segments_between(start, end, page_sizes, last_page, head_y, lines):
+    """開始位置から終了境界までの切り出し区間 (pt座標)"""
+    top_margin = 16 * 72 / 200
+    bottom_gap = 20 * 72 / 200
+
+    def footer_y(p):
+        return page_sizes[p - 1][1] * 0.933
+
+    end_page = end['page'] if end else None
+    end_y = end['y_pt'] - bottom_gap if end else None
+    # 終了境界が次ページ上部 (分野見出し・指示文など) で、その上に本文行が
+    # 無ければ、見出しページを巻き込まないよう前ページ末尾で止める
+    if end and end['page'] > start['page'] and end['y_pt'] < 170:
+        above = [l for l in lines
+                 if l['page'] == end['page'] and l['y'] < end['y_pt'] - 2
+                 and l['x'] < l['pw'] * 0.25 and len(l['text'].strip()) >= 8
+                 and not EXP_MARKER_RE.match(l['text'].strip())
+                 and not INSTRUCTION_RE.match(l['text'].strip())
+                 and not FIELD_HEAD_RE.match(l['text'].strip())]
+        if not above:
+            end_page = end['page'] - 1
+            end_y = footer_y(end_page)
+    y0 = max(0, start['y_pt'] - top_margin)
+    segments = []
+    if end_page == start['page']:
+        return [(start['page'], y0, end_y)]
+    segments.append((start['page'], y0, footer_y(start['page'])))
+    if end_page is not None:
+        for cp in range(start['page'] + 1, end_page):
+            segments.append((cp, head_y, footer_y(cp)))
+        if end_page > start['page']:
+            segments.append((end_page, head_y, end_y))
+    elif last_page and last_page > start['page']:
+        for cp in range(start['page'] + 1, min(last_page, len(page_sizes)) + 1):
+            segments.append((cp, head_y, footer_y(cp)))
+    return segments
+
+
+def compute_explanation_segments(det, page_sizes, last_page, lines):
+    """解説付きPDFの切り出し区間。戻り値: [{q, segments, exp_segments}]"""
+    top_margin = 16 * 72 / 200
+    all_y = [y for p in det['pairs']
+             for y in ([p['start']['y_pt'], p['exp']['y_pt']] if p['exp']
+                       else [p['start']['y_pt']])]
+    head_y = min(120 * 72 / 200, max(0, min(all_y) - top_margin))
+
+    def pos(s):
+        return s['page'] * 100000 + s['y_pt']
+
+    boundaries = sorted(
+        [dict(s, kind='ins') for s in det['instructions']] +
+        [dict(s, kind='field') for s in det['field_heads']], key=pos)
+    plans = []
+    for i, pair in enumerate(det['pairs']):
+        prev = det['pairs'][i - 1] if i > 0 else None
+        next_q = det['pairs'][i + 1]['start'] if i + 1 < len(det['pairs']) else None
+        q_start = pair['start']
+        for b in boundaries:
+            if (b['kind'] == 'ins' and pos(b) < pos(pair['start'])
+                    and (not prev or not prev['exp'] or pos(b) > pos(prev['exp']))
+                    and (not prev or pos(b) > pos(prev['start']))):
+                q_start = b
+        q_end = pair['exp'] or next_q or next(
+            (b for b in boundaries if pos(b) > pos(pair['start'])), None)
+        segments = _segments_between(q_start, q_end, page_sizes, last_page,
+                                     head_y, lines)
+        exp_segments = None
+        if pair['exp']:
+            after = sorted([b for b in [next_q] + boundaries
+                            if b and pos(b) > pos(pair['exp'])], key=pos)
+            exp_segments = _segments_between(
+                pair['exp'], after[0] if after else None, page_sizes,
+                last_page, head_y, lines)
+        plans.append({'q': pair['start']['q'], 'segments': segments,
+                      'exp_segments': exp_segments})
+    return plans
+
+
 DAI_RE = re.compile(r'^第([0-9０-９]{1,2})問$')
 KAKKO_RE = re.compile(r'^【問([0-9０-９]{1,3})】')
 NUM_RE = re.compile(r'^[0-9０-９]{1,3}$')
@@ -393,8 +633,41 @@ def validate(starts, expected):
     return problems
 
 
-def crop_questions(page_pngs, starts, out_dir, dpi, last_page=None):
-    """開始位置リストから問題画像を切り出す。既存APパイプラインの汎用化版。
+def compute_segments(starts, page_sizes, last_page=None):
+    """通常形式の切り出し区間 (pt座標)。player.html computeSegments の移植"""
+    top_margin = 16 * 72 / 200
+    bottom_gap = 20 * 72 / 200
+    head_y = min(120 * 72 / 200,
+                 max(0, min(s['y_pt'] for s in starts) - top_margin))
+    plans = []
+    for i, s in enumerate(starts):
+        p = s['page']
+        footer_y = page_sizes[p - 1][1] * 0.933
+        nxt = starts[i + 1] if i + 1 < len(starts) else None
+        y0 = max(0, s['y_pt'] - top_margin)
+        segments = []
+        if nxt and nxt['page'] == p:
+            segments.append((p, y0, nxt['y_pt'] - bottom_gap))
+        else:
+            segments.append((p, y0, footer_y))
+            if nxt:
+                cp = p + 1
+                while cp < nxt['page']:
+                    segments.append((cp, head_y, page_sizes[cp - 1][1] * 0.933))
+                    cp += 1
+                if cp == nxt['page']:
+                    segments.append((cp, head_y, nxt['y_pt'] - bottom_gap))
+            elif last_page and last_page > p:
+                # 最終問題が次ページ以降に続く場合 (--last-page 指定時のみ。
+                # 既定では正解表等の後続ページを巻き込まないよう開始ページで止める)
+                for cp in range(p + 1, min(last_page, len(page_sizes)) + 1):
+                    segments.append((cp, head_y, page_sizes[cp - 1][1] * 0.933))
+        plans.append({'q': s['q'], 'segments': segments, 'exp_segments': None})
+    return plans
+
+
+def crop_plans(page_pngs, plans, out_dir, dpi):
+    """切り出し区間プラン [{q, name, segments:[(page,y0_pt,y1_pt)]}] から画像を作る。
     定数はページサイズ比 (AP実績: 200dpi, 1432x2026px での値を換算)。"""
     scale = dpi / 72.0
     pages = {}
@@ -405,40 +678,17 @@ def crop_questions(page_pngs, starts, out_dir, dpi, last_page=None):
         return pages[p]
 
     results = []
-    for i, s in enumerate(starts):
-        q, p = s['q'], s['page']
-        im0 = page_img(p)
+    for plan in plans:
+        q = plan['q']
+        im0 = page_img(plan['segments'][0][0])
         W, H = im0.size
         x0 = int(W * 0.063)              # AP: 90/1432
-        footer_y = int(H * 0.933)        # AP: 1890/2026 (ページ番号行の上)
-        top_margin = int(16 * dpi / 200)
-        # 継続ページの上端 (ヘッダ行の下)。宅建のように問題ヘッダがページ上端
-        # 近く (18.5pt) にある試験では固定値だと本文を切るため、検出した
-        # ヘッダの最上位位置に合わせて下げる (従来対象では従来値のまま)
-        head_y = min(int(120 * dpi / 200),
-                     max(0, int(min(t['y_pt'] for t in starts) * scale) - top_margin))
-        nxt = starts[i + 1] if i + 1 < len(starts) else None
-        y0 = max(0, int(s['y_pt'] * scale) - top_margin)
-        segments = []
-        if nxt and nxt['page'] == p:
-            segments.append((p, y0, int(nxt['y_pt'] * scale) - int(20 * dpi / 200)))
-        else:
-            segments.append((p, y0, footer_y))
-            if nxt:
-                cp = p + 1
-                while cp < nxt['page']:
-                    segments.append((cp, head_y, footer_y))
-                    cp += 1
-                if cp == nxt['page']:
-                    segments.append((cp, head_y,
-                                     int(nxt['y_pt'] * scale) - int(20 * dpi / 200)))
-            elif last_page and last_page > p:
-                # 最終問題が次ページ以降に続く場合 (--last-page 指定時のみ。
-                # 既定では正解表等の後続ページを巻き込まないよう開始ページで止める)
-                for cp in range(p + 1, min(last_page, len(page_pngs)) + 1):
-                    segments.append((cp, head_y, footer_y))
         imgs = []
-        for pg, a_, b_ in segments:
+        for pg, y0_pt, y1_pt in plan['segments']:
+            a_ = max(0, int(y0_pt * scale))
+            b_ = min(page_img(pg).height, int(y1_pt * scale))
+            if b_ <= a_:
+                continue
             arr = np.array(page_img(pg))
             seg = arr[a_:b_, x0:W]
             # 右端の縦線ノイズを避けてインク行を判定し、上下の余白をトリム
@@ -456,7 +706,7 @@ def crop_questions(page_pngs, starts, out_dir, dpi, last_page=None):
             if (seg < 140).any():
                 imgs.append(Image.fromarray(seg))
         if not imgs:
-            results.append({'q': q, 'error': 'empty crop'})
+            results.append({'q': q, 'name': plan['name'], 'error': 'empty crop'})
             continue
         cw = max(im.width for im in imgs)
         ch = sum(im.height for im in imgs) + 12 * (len(imgs) - 1)
@@ -465,7 +715,7 @@ def crop_questions(page_pngs, starts, out_dir, dpi, last_page=None):
         for im in imgs:
             canvas.paste(im, (0, y))
             y += im.height + 12
-        out = os.path.join(out_dir, f'q{q:02d}.jpg')
+        out = os.path.join(out_dir, plan['name'])
         canvas.convert('RGB').save(out, quality=85)
         # QA: 大きな空白帯 (切り出し過剰/ページ跨ぎ失敗の兆候)
         a = np.array(canvas)
@@ -474,10 +724,24 @@ def crop_questions(page_pngs, starts, out_dir, dpi, last_page=None):
         for r in rows[10:-10]:
             run_len = run_len + 1 if not r else 0
             best = max(best, run_len)
-        results.append({'q': q, 'pages': [sg[0] for sg in segments],
+        results.append({'q': q, 'name': plan['name'],
+                        'pages': [sg[0] for sg in plan['segments']],
                         'w': cw, 'h': ch, 'size': os.path.getsize(out),
                         'max_gap_px': int(best)})
     return results
+
+
+def crop_questions(page_pngs, starts, out_dir, dpi, last_page=None, page_sizes=None):
+    """開始位置リストから問題画像を切り出す (従来互換ラッパー)"""
+    if page_sizes is None:
+        page_sizes = []
+        for path in page_pngs:
+            with Image.open(path) as im:
+                page_sizes.append((im.width * 72 / dpi, im.height * 72 / dpi))
+    plans = compute_segments(starts, page_sizes, last_page)
+    for plan in plans:
+        plan['name'] = f"q{plan['q']:02d}.jpg"
+    return crop_plans(page_pngs, plans, out_dir, dpi)
 
 
 def main():
@@ -527,28 +791,76 @@ def main():
                 starts, problems = seq, []
         return starts, problems
 
-    starts, problems = try_detect(lambda: detect_text(args.qs), 'text')
-    mode = 'text'
-    if problems:
-        print(f'text detection problems: {problems} -> PDFium文字検出にフォールバック')
-        starts, problems = try_detect(lambda: detect_text_pdfium(args.qs), 'text-pdfium')
-        mode = 'text-pdfium'
-    if problems:
-        print(f'text-pdfium detection problems: {problems} -> OCRにフォールバック')
-        starts = detect_ocr(page_pngs, args.dpi)
-        mode = 'ocr'
-        problems = validate(starts, expected)
+    page_sizes = []
+    for path in page_pngs:
+        with Image.open(path) as im:
+            page_sizes.append((im.width * 72 / args.dpi, im.height * 72 / args.dpi))
+
+    # 解説付きPDF (問と【答え】解説が交互に載るタイプ) を先に判定する
+    lines = get_lines(args.qs)
+    det = detect_explanation(lines) if lines else None
+    explanation_report = None
+    if det:
+        mode = 'explanation'
+        starts = [dict(p['start'], exp=bool(p['exp']),
+                       choices=det['choices_by_q'].get(p['start']['q']))
+                  for p in det['pairs']]
+        problems = list(det['problems'])
+        if not expected:
+            expected = det['max_q']
+        if len(starts) != expected:
+            problems.append(f'検出数 {len(starts)} != 期待 {expected}')
+        answers = {**answers, **det['answers']}
+        ans_style = 'explanation'
+        plans = compute_explanation_segments(det, page_sizes, args.last_page, lines)
+        print(f'explanation mode: {len(starts)} questions, '
+              f"{sum(1 for p in det['pairs'] if p['exp'])} explanations, "
+              f"answers {len(det['answers'])}, problems: {problems}")
+    else:
+        starts, problems = try_detect(lambda: detect_text(args.qs), 'text')
+        mode = 'text'
+        if problems:
+            print(f'text detection problems: {problems} -> PDFium文字検出にフォールバック')
+            starts, problems = try_detect(lambda: detect_text_pdfium(args.qs), 'text-pdfium')
+            mode = 'text-pdfium'
+        if problems:
+            print(f'text-pdfium detection problems: {problems} -> OCRにフォールバック')
+            starts = detect_ocr(page_pngs, args.dpi)
+            mode = 'ocr'
+            problems = validate(starts, expected)
+        plans = compute_segments(starts, page_sizes, args.last_page) if starts else []
     print(f'detection mode: {mode}, starts: {len(starts) if starts else 0}, problems: {problems}')
     if not starts:
         print('問題開始位置を検出できませんでした', file=sys.stderr)
         sys.exit(1)
 
-    crops = crop_questions(page_pngs, starts, img_dir, args.dpi, args.last_page)
+    crop_input = []
+    for plan in plans:
+        crop_input.append({'q': plan['q'], 'name': f"q{plan['q']:02d}.jpg",
+                           'segments': plan['segments']})
+        if plan.get('exp_segments'):
+            crop_input.append({'q': plan['q'], 'name': f"e{plan['q']:02d}.jpg",
+                               'segments': plan['exp_segments']})
+    all_crops = crop_plans(page_pngs, crop_input, img_dir, args.dpi)
+    crops = [c for c in all_crops if c['name'].startswith('q')]
+    exp_crops = [c for c in all_crops if c['name'].startswith('e')]
+    if det:
+        explanation_report = {
+            'detected': sum(1 for p in det['pairs'] if p['exp']),
+            'missing_answers': det['missing_answers'],
+            'empty_exp_crops': [c['q'] for c in exp_crops if 'error' in c],
+        }
+    starts_by_q = {s['q']: s for s in starts}
     field_names = json.loads(args.field_names) if args.field_names else {}
     questions, missing_ans = [], []
     for c in crops:
         q = c['q']
         entry = {'q': q, 'img': f'images/q{q:02d}.jpg'}
+        s = starts_by_q.get(q) or {}
+        if s.get('exp'):
+            entry['exp'] = f'images/e{q:02d}.jpg'
+        if s.get('choices'):
+            entry['choices'] = s['choices']
         if q in answers:
             entry['answer'] = answers[q]['answer']
             f = answers[q]['field']
@@ -573,10 +885,12 @@ def main():
               'expected': expected, 'detected': len(starts),
               'problems': problems, 'answers_parsed': len(answers),
               'missing_answers': missing_ans, 'gap_flagged': gap_flagged,
-              'starts': starts, 'crops': crops}
+              'explanation': explanation_report,
+              'starts': starts, 'crops': crops, 'exp_crops': exp_crops}
     with open(os.path.join(args.out, 'report.json'), 'w', encoding='utf-8') as fh:
         json.dump(report, fh, ensure_ascii=False, indent=1)
-    print(f'crops: {len(crops)}, gap flagged: {gap_flagged}, missing answers: {missing_ans}')
+    print(f'crops: {len(crops)}, exp crops: {len(exp_crops)}, '
+          f'gap flagged: {gap_flagged}, missing answers: {missing_ans}')
     print(f'written: {args.out}/questions.json, report.json')
     if not args.keep_pages:
         for f in page_pngs:
