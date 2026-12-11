@@ -1,0 +1,5 @@
+# 過去問PDFと生成物（問題画像）は権利の都合で公開しない
+testdata/
+out/
+*.pdf
+__pycache__/
