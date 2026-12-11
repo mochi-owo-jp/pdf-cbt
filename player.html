@@ -434,7 +434,7 @@
             <input id="samePdf" type="checkbox">
             問題と解答が同じPDF（宅建など）
           </label>
-          <p class="small">解説付きPDF（問題と解説が交互／後半に解答・解説がまとまっている形式）は、問題PDFだけ選べば変換できます。解答・解説が別ファイルの場合は、そのファイルを解答PDFに選んでください。</p>
+          <p class="small">解説付きPDF（問題と解説が交互／後半に解答・解説／章ごとに番号が振り直される教科書レイアウト）は、問題PDFだけ選べば変換できます。解答・解説が別ファイルの場合は、そのファイルを解答PDFに選んでください。</p>
         </div>
         <label>
           試験名
@@ -736,6 +736,7 @@ const PAREN_HEAD_RE = /^\(([0-9０-９]{1,3})\)/;
 const INSTRUCTION_RE = /^【第[0-9０-９]{1,2}問】/;
 const FIELD_HEAD_RE = /^問題\s*[⑴-⒇(].*[〜～]/;
 const CIRCLED = '①②③④⑤⑥⑦⑧⑨';
+const CHAPTER_HEAD_RE = /^(?:Chapter|chapter|CHAPTER)\b/;
 
 function detectExplanation(lines) {
 const qStarts = [];
@@ -780,6 +781,13 @@ orphans++;
 if (pendingQ) pairs.push({ start: pendingQ, exp: null });
 const paired = pairs.filter(p => p.exp).length;
 if (paired < Math.max(qStarts.length, expStarts.length) * 0.8) return null;
+// 章ごとに番号が振り直される構成（1から始まる連番の繰り返し）は
+// 内部で通し番号に振り直す
+const qSeq = pairs.map(p => p.start.q);
+if (new Set(qSeq).size !== qSeq.length && qSeq[0] === 1 &&
+qSeq.every((q, i) => i === 0 || q === qSeq[i - 1] + 1 || q === 1)) {
+pairs.forEach((p, i) => { p.start = { ...p.start, q: i + 1 };});
+}
 
 const problems = [];
 const seen = new Set();
@@ -860,7 +868,8 @@ const above = lines.filter(l => l.page === end.page && l.y < end.y_pt - 2 &&
 l.x < l.pw * 0.25 && l.text.trim().length >= 8 &&
 !EXP_MARKER_RE.test(l.text.trim()) && !INSTRUCTION_RE.test(l.text.trim()) &&
 !FIELD_HEAD_RE.test(l.text.trim()) && !APPENDIX_HEAD_RE.test(l.text.trim()) &&
-!TAIL_HEAD_RE.test(l.text.trim()) && !SECTION_BOUNDARY_RE.test(l.text.trim()));
+!TAIL_HEAD_RE.test(l.text.trim()) && !CHAPTER_HEAD_RE.test(l.text.trim()) &&
+!SECTION_BOUNDARY_RE.test(l.text.trim()));
 if (!above.length) {
 endPage = end.page - 1;
 endY = footerY(endPage);
@@ -962,13 +971,12 @@ continue;
 if (APPENDIX_HEAD_RE.test(text)) headings.push({ page: line.page, y_pt: line.y });
 else if (TAIL_HEAD_RE.test(text)) tailHeads.push({ page: line.page, y_pt: line.y });
 }
-if (entries.length < 3) return null;
-// 章ごとに番号が振り直される構成（問1が繰り返される）は未対応
+if (entries.length < 3 || entries[0].q !== 1) return null;
+// 番号は連番か、章ごとに1から振り直される連番の繰り返しのみ受け付ける
 for (let i = 1; i < entries.length; i++) {
-if (entries[i].q <= entries[i - 1].q) return null;
+if (entries[i].q !== entries[i - 1].q + 1 && entries[i].q !== 1) return null;
 }
-const maxQ = entries[entries.length - 1].q;
-if (entries[0].q !== 1 || entries.length < maxQ * 0.8) return null;
+const maxQ = entries.length;
 const firstEntry = entries[0];
 const heading = headings.filter(h => pos(h) < pos(firstEntry)).pop() || null;
 const boundary = heading || firstEntry;
@@ -976,25 +984,27 @@ const boundary = heading || firstEntry;
 const entryPos = new Set(entries.map(e => pos(e)));
 const startsAll = detectStarts(lines)
 .filter(s => pos(s) < pos(boundary) && !entryPos.has(pos(s)));
-const startByQ = {};
-let want = 1;
+// 問題側も同じ番号列（章ごとの振り直し含む）で順に対応付ける
+const matched = {};
+let idx = 0;
 for (const s of startsAll) {
-if (s.q === want && want <= maxQ) { startByQ[want] = s; want++; }
+if (idx < entries.length && s.q === entries[idx].q) {
+matched[idx] = { ...s, q: idx + 1 };
+idx++;
 }
-const foundStarts = Object.keys(startByQ).length;
+}
+const foundStarts = Object.keys(matched).length;
 if (foundStarts < 3 || foundStarts < maxQ * 0.8) return null;
-const entryByQ = {};
-for (const e of entries) entryByQ[e.q] = e;
 const pairs = [];
 const problems = [];
 const answers = {};
 const missingAnswers = [];
-for (let q = 1; q <= maxQ; q++) {
-pairs.push({ start: startByQ[q] || null, exp: entryByQ[q] || null });
-if (!startByQ[q]) problems.push(`問題が見つからない: 問${q}`);
-if (entryByQ[q]) answers[q] = { answer: entryByQ[q].answer, field: null };
-else { missingAnswers.push(q); problems.push(`解説が見つからない問題: 問${q}`); }
-}
+entries.forEach((entry, i) => {
+const seq = i + 1;
+pairs.push({ start: matched[i] || null, exp: entry });
+if (!matched[i]) problems.push(`問題が見つからない: 通し${seq}問目`);
+answers[seq] = { answer: entry.answer, field: null };
+});
 // 選択肢数（問題ブロックの A〜D / 1)〜 行頭マーカーから推定）
 const choicesByQ = {};
 const sortedLines = [...lines].sort((a, b) => a.page - b.page || a.y - b.y);
@@ -1132,6 +1142,191 @@ pageSizes, lastPage, headY, lines) };
 });
 }
 
+// ---- 解説付きPDF（教科書レイアウト／章ごと振り直し） ----
+// 型C（章ブロック型）: 問題ヘッダ「N ★★ □□□」と解説ヘッダ「N ○/×」が
+// 章ごとにブロックで交互に載り、番号は章ごとに振り直される一問一答形式。
+// 型D（見出し交互型）: 問題ページ（CHECK! 行が目印）と「解説」見出し＋
+// 「正解 N」の解説ページが交互に載る教科書レイアウト（サイドバー付き）。
+// どちらも内部では通し番号に振り直して問題・解説・正解を対応付ける。
+const TEXTBOOK_Q_RE = /^.{0,3}?([0-9０-９]{1,2})\s*★+\s*□*\s*$/;
+const TEXTBOOK_E_RE = /^([0-9０-９]{1,2})\s*([○×]).{0,2}$/;
+
+function textbookResult(pairs, boundaries, answers, choicesByQ, problems) {
+const missingAnswers = pairs
+.filter(p => !(p.start.q in answers)).map(p => p.start.q);
+return { kind: 'textbook', pairs, boundaries, answers, choicesByQ,
+missingAnswers, problems, maxQ: pairs.length };
+}
+
+function detectTextbookExplanation(lines) {
+if (!lines || !lines.length) return null;
+const pos = s => s.page * 100000 + s.y_pt;
+const sortedLines = [...lines].sort((a, b) => a.page - b.page || a.y - b.y);
+const boundaries = sortedLines
+.filter(ln => ln.x < ln.pw * 0.35 &&
+CHAPTER_HEAD_RE.test(ln.text.replace(/^[\s　]+/, '')))
+.map(ln => ({ page: ln.page, y_pt: ln.y }));
+
+// 型C: 「N ★」問題ヘッダと「N ○/×」解説ヘッダ
+const qHeads = [];
+const eHeads = [];
+for (const ln of sortedLines) {
+if (ln.x >= ln.pw * 0.3) continue;
+const text = ln.text.trim();
+const m = TEXTBOOK_Q_RE.exec(text);
+if (m && text.includes('□')) {
+qHeads.push({ n: parseInt(toHalfWidthDigits(m[1]), 10),
+page: ln.page, y_pt: ln.y });
+continue;
+}
+if (text.includes('□') && /^.{0,3}?★+□+$/.test(text)) {
+// 問題番号だけ少し下の別行に割れる教材がある
+const nl = sortedLines.find(o => o.page === ln.page &&
+Math.abs(o.y - ln.y) <= 6 && o.x < o.pw * 0.3 &&
+/^[0-9０-９]{1,2}$/.test(o.text.trim()));
+if (nl) qHeads.push({ n: parseInt(toHalfWidthDigits(nl.text.trim()), 10),
+page: ln.page, y_pt: ln.y });
+continue;
+}
+const em = TEXTBOOK_E_RE.exec(text);
+if (em) eHeads.push({ n: parseInt(toHalfWidthDigits(em[1]), 10),
+mark: em[2], page: ln.page, y_pt: ln.y });
+}
+if (qHeads.length >= 5 && eHeads.length >= 5 && qHeads[0].n === 1) {
+let paired = 0;
+qHeads.forEach((qh, i) => {
+const eh = eHeads[i];
+if (eh && eh.n === qh.n && pos(eh) > pos(qh)) paired++;
+});
+if (paired >= Math.max(qHeads.length, eHeads.length) * 0.8) {
+const pairs = [];
+const answers = {};
+const choicesByQ = {};
+const problems = [];
+qHeads.forEach((qh, i) => {
+const seq = i + 1;
+let eh = eHeads[i] || null;
+if (eh && (eh.n !== qh.n || pos(eh) < pos(qh))) {
+problems.push(`解説の番号が対応しない: 通し${seq}問目（問題${qh.n} / 解説${eh.n}）`);
+eh = null;
+}
+if (!eh) problems.push(`解説が見つからない問題: 通し${seq}問目`);
+pairs.push({ start: { q: seq, page: qh.page, y_pt: qh.y_pt },
+exp: eh ? { page: eh.page, y_pt: eh.y_pt } : null });
+if (eh) {
+answers[seq] = { answer: eh.mark === '○' ? '1' : '2', field: null };
+choicesByQ[seq] = 2; // ○×の2択（○=1、×=2）
+}
+});
+if (eHeads.length > qHeads.length) {
+problems.push(`対応する問題がない解説ヘッダ: ${eHeads.length - qHeads.length}件`);
+}
+return textbookResult(pairs, boundaries, answers, choicesByQ, problems);
+}
+}
+
+// 型D: CHECK! 行のある問題ページと「解説」見出しの解説ページが交互
+const checks = [];
+const expHeads = [];
+for (const ln of sortedLines) {
+const text = ln.text.trim();
+if (text.includes('CHECK!') && ln.x < ln.pw * 0.6) {
+checks.push({ page: ln.page, y_pt: ln.y });
+} else if (text.replace(/[\s　]/g, '') === '解説' && ln.x < ln.pw * 0.35) {
+expHeads.push({ page: ln.page, y_pt: ln.y });
+}
+}
+if (checks.length >= 2 && expHeads.length >= 2) {
+const events = [
+...checks.map(c => ({ ...c, kind: 'q' })),
+...expHeads.map(e => ({ ...e, kind: 'e' }))
+].sort((a, b) => pos(a) - pos(b));
+const kinds = events.map(ev => ev.kind);
+// 問題→解説の交互になっているか（解説が先に来る/連続する場合は対象外）
+if (kinds[0] === 'q' && kinds.every((k, i) => i === 0 || k !== kinds[i - 1])) {
+const pairs = [];
+const answers = {};
+const choicesByQ = {};
+const problems = [];
+checks.forEach((check, i) => {
+const seq = i + 1;
+const exp = expHeads[i] || null;
+// 問題開始は CHECK! 行の少し上（章タイトルを含む）
+const start = { q: seq, page: check.page, y_pt: Math.max(0, check.y_pt - 75) };
+const nextQ = checks[i + 1]
+? { page: checks[i + 1].page, y_pt: Math.max(0, checks[i + 1].y_pt - 75) }
+: null;
+if (exp) {
+const block = sortedLines
+.filter(l => pos({ page: l.page, y_pt: l.y }) >= pos(exp) &&
+(!nextQ || pos({ page: l.page, y_pt: l.y }) < pos(nextQ)))
+.map(l => l.text).join('');
+const m = /正解\s*([0-9０-９])/.exec(block);
+if (m) answers[seq] = { answer: toHalfWidthDigits(m[1]), field: null };
+else problems.push(`正解表記が見つからない: 通し${seq}問目`);
+} else {
+problems.push(`解説が見つからない問題: 通し${seq}問目`);
+}
+// 選択肢数（問題ブロックの行頭 １〜９ マーカーから推定。
+// ページ番号等の単独数字を拾わないよう 1から連続する範囲だけ数える）
+const digitMarks = new Set();
+for (const l of sortedLines) {
+const lp = pos({ page: l.page, y_pt: l.y });
+if (lp < pos(start)) continue;
+if (exp && lp >= pos(exp)) break;
+const dm = /^\s*([1-9１-９])(?![0-9０-９])/.exec(l.text);
+if (dm) digitMarks.add(Number(toHalfWidthDigits(dm[1])));
+}
+let digitMax = 0;
+while (digitMarks.has(digitMax + 1)) digitMax++;
+if (digitMax >= 2) choicesByQ[seq] = digitMax;
+pairs.push({ start, exp: exp ? { page: exp.page, y_pt: exp.y_pt } : null });
+});
+if (Object.keys(answers).length) {
+return textbookResult(pairs, boundaries, answers, choicesByQ, problems);
+}
+}
+}
+return null;
+}
+
+// 教科書レイアウトの切り出し区間。戻り値: [{q, segments, expSegments}]
+function computeTextbookSegments(det, pageSizes, lastPage, lines) {
+const topMargin = 16 * 72 / 200;
+const allY = det.pairs.flatMap(p =>
+[p.start, p.exp].filter(Boolean).map(s => s.y_pt));
+const headY = Math.min(120 * 72 / 200, Math.max(0, Math.min(...allY) - topMargin));
+const pos = s => s.page * 100000 + s.y_pt;
+return det.pairs.map((pair, i) => {
+const nextQ = det.pairs[i + 1] ? det.pairs[i + 1].start : null;
+// 章見出しが問題直上にある場合は問題画像に含める
+let qStart = pair.start;
+for (const b of det.boundaries) {
+if (b.page === qStart.page && b.y_pt < qStart.y_pt &&
+qStart.y_pt - b.y_pt < 90) {
+qStart = { page: b.page, y_pt: b.y_pt };
+}
+}
+const qEnds = [pair.exp, nextQ,
+...det.boundaries.filter(b => pos(b) > pos(pair.start))]
+.filter(e => e && pos(e) > pos(pair.start))
+.sort((a, b) => pos(a) - pos(b));
+const segments = segmentsBetween(qStart, qEnds[0] || null,
+pageSizes, lastPage, headY, lines);
+let expSegments = null;
+if (pair.exp) {
+const nextExp = det.pairs[i + 1] ? det.pairs[i + 1].exp : null;
+const eEnds = [nextQ, nextExp,
+...det.boundaries.filter(b => pos(b) > pos(pair.exp))]
+.filter(e => e && pos(e) > pos(pair.exp))
+.sort((a, b) => pos(a) - pos(b));
+expSegments = segmentsBetween(pair.exp, eEnds[0] || null,
+pageSizes, lastPage, headY, lines);
+}
+return { q: pair.start.q, segments, expSegments };
+});
+}
+
 // 問題ヘッダ「(N)」の開始位置（別ファイル型の相手側など用）。
 // 「(1)から(17)まで」のような指示文の範囲表記は除く
 function detectParenStarts(lines) {
@@ -1240,6 +1435,68 @@ if (groups[i]) answers[q] = { answer: groups[i], field: null};
 if (Object.keys(answers).length) return { answers, style: 'daimon-shomon'};
 }
 
+// (d) 共通テスト式: 解答記号（ア、イ、ウ…）に数字を入れる正解表。
+// 表は左右2段組みで、行ごとに「解答記号列 正解列 配点」。単語座標で
+// 段を分け、解答記号がアから始まる行で次の大問に進む。記号の並びが
+// アイウエオ…の順に連続しない場合は黙ってずらさず未対応にする
+if (text.includes('解答記号')) {
+const kanaOrder = 'アイウエオカキクケコサシスセソタチツテトナニヌネノ' +
+'ハヒフヘホマミムメモヤユヨラリルレロワヲン';
+const labels = [];
+const rows = [];
+for (const wd of words) {
+const col = wd.x < wd.pw / 2 ? 0 : 1;
+const lm = /^第([0-9０-９]{1,2})問$/.exec(wd.w);
+if (lm) {
+labels.push({ page: wd.page, col, y: wd.y,
+q: parseInt(toHalfWidthDigits(lm[1]), 10) });
+continue;
+}
+if (/^[ア-ン](?:[，、,][ア-ン])*$/.test(wd.w)) {
+const symbols = [...wd.w.matchAll(/[ア-ン]/g)].map(m => m[0]);
+const cands = [];
+for (const other of words) {
+if (other.page !== wd.page ||
+(other.x < other.pw / 2 ? 0 : 1) !== col ||
+Math.abs(other.y - wd.y) >= 6 || other.x <= wd.x) continue;
+if (/^[0-9０-９](?:[，、,][0-9０-９])*$/.test(other.w)) {
+const digits = [...other.w.matchAll(/[0-9０-９]/g)]
+.map(m => toHalfWidthDigits(m[0]));
+if (digits.length === symbols.length) cands.push([other.x, digits]);
+}
+}
+if (cands.length) {
+cands.sort((a, b) => a[0] - b[0]);
+rows.push({ page: wd.page, col, y: wd.y, symbols, digits: cands[0][1] });
+}
+}
+}
+if (labels.length && rows.length >= 3) {
+labels.sort((a, b) => a.page - b.page || a.col - b.col || a.y - b.y);
+rows.sort((a, b) => a.page - b.page || a.col - b.col || a.y - b.y);
+const answers = {};
+let labelIdx = -1;
+let current = null;
+let ok = true;
+for (const row of rows) {
+if (row.symbols[0] === 'ア') {
+labelIdx++;
+if (labelIdx >= labels.length) { ok = false; break; }
+current = labels[labelIdx].q;
+answers[current] = { answer: [], field: null, choices: 10 };
+}
+if (current === null) { ok = false; break; }
+const subs = answers[current].answer;
+const expect = kanaOrder.slice(subs.length, subs.length + row.symbols.length);
+if (row.symbols.join('') !== expect) { ok = false; break; }
+row.symbols.forEach((sym, i) => subs.push({ sub: sym, answer: row.digits[i] }));
+}
+if (ok && Object.keys(answers).length && labelIdx === labels.length - 1) {
+return { answers, style: 'kyotsu-table' };
+}
+}
+}
+
 // (b) 宅建式「問１ 問２...」行と、その近くの正解番号だけの行
 const textLines = lines.map(line => toHalfWidthDigits(line.spaced));
 const answers = {};
@@ -1334,6 +1591,7 @@ const entry = { q: s.q, img: `images/q${String(s.q).padStart(2, '0')}.jpg`};
 if (s.exp) entry.exp = `images/e${String(s.q).padStart(2, '0')}.jpg`;
 if (s.choices) entry.choices = s.choices;
 const found = answers[s.q];
+if (!entry.choices && found && found.choices) entry.choices = found.choices;
 if (found) {
 entry.answer = found.answer;
 if (found.field) {
@@ -1503,6 +1761,8 @@ detectAppendixExplanation,
 computeAppendixSegments,
 detectAnswerExplanation,
 computeAnswerExplanationSegments,
+detectTextbookExplanation,
+computeTextbookSegments,
 detectParenStarts,
 looksLikeAnswerTable,
 parseAnswers,
@@ -1539,7 +1799,7 @@ extractZip
   let startedAt = null;
   let deadline = null;
   let timerId = null;
-  let choiceUniverse = { kana: 4, digit: 4, alpha: 4, subDigit: 4, subKana: 4 };
+  let choiceUniverse = { kana: 4, digit: 4, alpha: 4, subDigit: 4, subKana: 4, digitZero: false, subDigitZero: false };
   let practiceMode = false;
   let expShown = false;
   let lastRenderedIndex = -1;
@@ -1608,7 +1868,7 @@ extractZip
   }
 
   function computeChoiceUniverse() {
-    choiceUniverse = { kana: 4, digit: 4, alpha: 4, subDigit: 4, subKana: 4 };
+    choiceUniverse = { kana: 4, digit: 4, alpha: 4, subDigit: 4, subKana: 4, digitZero: false, subDigitZero: false };
     for (const q of questions) {
       const values = Array.isArray(q.answer)
         ? q.answer.map(item => String(item.answer ?? ''))
@@ -1621,8 +1881,13 @@ extractZip
         }
         if (/^\d+$/.test(value)) {
           const n = Number(value);
-          if (Array.isArray(q.answer)) choiceUniverse.subDigit = Math.max(choiceUniverse.subDigit, n);
-          else choiceUniverse.digit = Math.max(choiceUniverse.digit, n);
+          if (Array.isArray(q.answer)) {
+            choiceUniverse.subDigit = Math.max(choiceUniverse.subDigit, n);
+            if (n === 0) choiceUniverse.subDigitZero = true;
+          } else {
+            choiceUniverse.digit = Math.max(choiceUniverse.digit, n);
+            if (n === 0) choiceUniverse.digitZero = true;
+          }
         }
         if (/^[A-Z]$/.test(value)) {
           choiceUniverse.alpha = Math.max(choiceUniverse.alpha, value.charCodeAt(0) - 64);
@@ -1633,14 +1898,18 @@ extractZip
 
   function choicesFor(answer, isSub = false, question = null) {
     const value = String(answer ?? '');
-    const declared = !isSub && Number(question?.choices) >= 2 ? Number(question.choices) : null;
+    const declared = Number(question?.choices) >= 2 ? Number(question.choices) : null;
     if (KANA.includes(value) || HALF_KANA.includes(value)) {
       const count = declared ?? (isSub ? choiceUniverse.subKana : choiceUniverse.kana);
       return KANA.slice(0, declared ? count : Math.max(4, count));
     }
     if (/^\d+$/.test(value)) {
       const count = declared ?? (isSub ? choiceUniverse.subDigit : choiceUniverse.digit);
-      return Array.from({ length: declared ? count : Math.max(4, count) }, (_, i) => String(i + 1));
+      // 共通テスト式（解答記号に0〜9を入れる）は0も選択肢に含める
+      const zeroBased = declared === 10 ||
+        (isSub ? choiceUniverse.subDigitZero : choiceUniverse.digitZero);
+      const n = declared ? count : Math.max(4, count);
+      return Array.from({ length: n }, (_, i) => String(zeroBased ? i : i + 1));
     }
     if (/^[A-Z]$/.test(value)) {
       return Array.from({ length: Math.max(4, choiceUniverse.alpha) }, (_, i) => String.fromCharCode(65 + i));
@@ -1862,7 +2131,7 @@ extractZip
         const choices = document.createElement('div');
         choices.className = 'sub-choices';
         const selected = answers[current]?.[item.sub] ?? null;
-        for (const value of choicesFor(item.answer, true)) {
+        for (const value of choicesFor(item.answer, true, q)) {
           const button = makeChoiceButton(value, selected, item.answer);
           button.addEventListener('click', () => {
             if (finished) return;
@@ -2309,13 +2578,15 @@ const textContent = await page.getTextContent();
 const items = [];
 for (const item of textContent.items) {
 if (item.str === undefined) continue;
-const height = item.height || Math.abs(item.transform[3]) || 10;
+// viewport 変換を通す（cropbox がずれた教材PDFでも描画座標と一致する）
+const tx = pdfjs.Util.transform(viewport.transform, item.transform);
+const fontSize = Math.hypot(tx[2], tx[3]) || item.height || 10;
 items.push({
 str: item.str,
-x: item.transform[4],
-x2: item.transform[4] + item.width,
-// transform[5]はベースライン。行の上端目安に直す
-y: viewport.height - item.transform[5] - height * 0.85
+x: tx[4],
+x2: tx[4] + item.width,
+// tx[5]はベースライン（上端原点）。行の上端目安に直す
+y: tx[5] - fontSize * 0.85
 });
 }
 pages.push({ page: p, pw: viewport.width, ph: viewport.height, items});
@@ -2459,11 +2730,13 @@ const qsExtract = samePdf && ansFile === qsFile
 if (p % 5 === 0) setConvertStatus(`問題PDFの文字を読んでいます… ${p}/${total}ページ`);
 });
 
-// 解説付きPDFを先に判定する（交互型 → 別冊型 → 通常型の順）
+// 解説付きPDFを先に判定する（交互型 → 別冊型 → 教科書型 → 通常型の順）
 const explanation = Core.detectExplanation(qsExtract.lines);
 const appendix = explanation ? null
 : Core.detectAppendixExplanation(qsExtract.lines);
-const expDet = explanation || appendix;
+const textbook = (explanation || appendix) ? null
+: Core.detectTextbookExplanation(qsExtract.lines);
+const expDet = explanation || appendix || textbook;
 // 解答PDF側が「(N) ─ 解答 X＋解説」の別ファイル型かどうか
 const ansExplanation = (!expDet && ansExtract)
 ? Core.detectAnswerExplanation(ansExtract.lines) : null;
@@ -2491,11 +2764,14 @@ for (const [q, a] of Object.entries(answers)) {
 if (Number(q) <= expDet.maxQ) merged[q] = a;
 }
 answers = { ...merged, ...expDet.answers };
-style = explanation ? 'explanation' : 'explanation-appendix';
+style = explanation ? 'explanation'
+: appendix ? 'explanation-appendix' : 'explanation-textbook';
 answerCount = Object.keys(answers).length;
 segmentPlan = explanation
 ? Core.computeExplanationSegments(expDet, qsExtract.pageSizes, lastPage, qsExtract.lines)
-: Core.computeAppendixSegments(expDet, qsExtract.pageSizes, lastPage, qsExtract.lines);
+: appendix
+? Core.computeAppendixSegments(expDet, qsExtract.pageSizes, lastPage, qsExtract.lines)
+: Core.computeTextbookSegments(expDet, qsExtract.pageSizes, lastPage, qsExtract.lines);
 expInfo = { kind: expDet.kind || 'interleaved',
 detected: expDet.pairs.filter(pair => pair.exp).length,
 missingAnswers: expDet.missingAnswers, ansIgnored };
@@ -2549,7 +2825,7 @@ throw new Error(
 }
 if (!ansFile && !expDet) {
 throw new Error(
-'解答PDFが選ばれておらず、この問題PDFは解説付き形式（問題と解説が交互／後半に解答・解説）としても判定できませんでした。\n' +
+'解答PDFが選ばれておらず、この問題PDFは解説付き形式（問題と解説が交互／後半に解答・解説／教科書レイアウト）としても判定できませんでした。\n' +
 '解説なしの問題PDFの場合は、解答PDFも選んでください。' +
 '問題と解答が同じPDFの場合は「問題と解答が同じPDF」にチェックを入れてください。');
 }
@@ -2678,7 +2954,7 @@ if (problems.length) lines.push(`⚠ ${problems.join('／')}`);
 if (missingAnswers.length) lines.push(`⚠ 正解が見つからなかった問題：${missingAnswers.join(', ')}（採点対象外になります）`);
 if (emptyCrops.length) lines.push(`⚠ 画像を切り出せなかった問題：${emptyCrops.join(', ')}`);
 if (emptyExpCrops.length) lines.push(`⚠ 解説画像を切り出せなかった問題：${emptyExpCrops.join(', ')}`);
-if (style === 'unknown') lines.push('⚠ 解答PDFから正解を読み取れませんでした（対応形式：IPA式・宅建式・大問小問式・「(N) ─ 解答 X」解説形式）。問題PDFと解答PDFを取り違えていないか、解答PDFが正解表の入ったファイルか確認してください。このまま解くと採点対象外（正解なし）になります。');
+if (style === 'unknown') lines.push('⚠ 解答PDFから正解を読み取れませんでした（対応形式：IPA式・宅建式・大問小問式・共通テスト式・「(N) ─ 解答 X」解説形式）。問題PDFと解答PDFを取り違えていないか、解答PDFが正解表の入ったファイルか確認してください。このまま解くと採点対象外（正解なし）になります。');
 if (renderSuspect) lines.push('⚠ 問題画像に文字がほとんど写っていないページがあります。ブラウザのPDF描画で日本語が出ていない可能性があります。画像を確認してください。');
 const hasWarning = problems.length || missingAnswers.length || emptyCrops.length || emptyExpCrops.length || style === 'unknown' || renderSuspect;
 showConvertReport(lines.join('\n'), hasWarning? 'warn': 'ok');

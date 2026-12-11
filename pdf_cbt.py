@@ -22,6 +22,11 @@
   正解は解説文中の「正解は②」等から抽出する
 - 別冊型: 前半に問題、後半「解答・解説」に「問N 正解 X」+解説が連番で並ぶタイプ
 - 別ファイル型: 解答PDF側に「(N) ─ 解答 X」+解説が問ごとに並ぶタイプ
+- 教科書型: 章ごとに番号が振り直される問題集。「N ★」/「N ○/×」ヘッダの
+  章ブロック型と、問題ページと「解説」見出し+「正解 N」の解説ページが交互に
+  載るサイドバー付きレイアウト。番号は通し番号に振り直す
+  (交互型・別冊型の章ごと振り直しも同様)
+解答表は IPA式/宅建式/大問小問式/共通テスト式 (解答記号→数字) を自動判別する。
 問題画像と解説画像 (images/eNN.jpg) を分けて切り出し、
 questions.json に exp / choices が付く。
 
@@ -84,6 +89,9 @@ def pdfium_lines(pdf):
     lines = []
     for pno, page in enumerate(doc, 1):
         pw, ph = page.get_size()
+        # 文字座標は mediabox 基準。描画 (cropbox) 基準に直す
+        # (cropbox がずれた教材PDFでは、そのままだと切り出しがずれる)
+        crop_left, crop_bottom, _crop_right, _crop_top = page.get_cropbox()
         tp = page.get_textpage()
         chars = []
         for i in range(tp.count_chars()):
@@ -91,7 +99,8 @@ def pdfium_lines(pdf):
             if not ch or ch in '\r\n':
                 continue
             left, bottom, right, top = tp.get_charbox(i)  # pt、原点は左下
-            chars.append({'ch': ch, 'x': left, 'x2': right, 'y': ph - top})
+            chars.append({'ch': ch, 'x': left - crop_left,
+                          'x2': right - crop_left, 'y': ph - top + crop_bottom})
         chars.sort(key=lambda c: (c['y'], c['x']))
         page_lines = []
         for c in chars:
@@ -232,6 +241,65 @@ def _answers_from_text(txt, ans_pdf):
             for q, g in zip(col_labels, groups):
                 ans[q] = {'answer': g, 'field': None}
         return ans, 'daimon-shomon'
+    # (d) 共通テスト式: 解答記号 (ア、イ、ウ…) に数字を入れる正解表。
+    # 表は左右2段組みで、行ごとに「解答記号列 正解列 配点」。単語座標で
+    # 段を分け、解答記号がアから始まる行で次の大問に進む。記号の並びが
+    # アイウエオ…の順に連続しない場合は黙ってずらさず未対応にする
+    if '解答記号' in txt:
+        words = pdftotext_words(ans_pdf) or pdfium_words(ans_pdf) or []
+        kana_order = 'アイウエオカキクケコサシスセソタチツテトナニヌネノ' \
+                     'ハヒフヘホマミムメモヤユヨラリルレロワヲン'
+        labels, rows = [], []
+        for wd in words:
+            col = 0 if wd['x'] < wd['pw'] / 2 else 1
+            lm = re.fullmatch(r'第([0-9０-９]{1,2})問', wd['w'])
+            if lm:
+                labels.append({'page': wd['page'], 'col': col, 'y': wd['y'],
+                               'q': int(lm.group(1).translate(FW))})
+                continue
+            if re.fullmatch(r'[ア-ン](?:[，、,][ア-ン])*', wd['w']):
+                symbols = re.findall(r'[ア-ン]', wd['w'])
+                cands = []
+                for other in words:
+                    if (other['page'] != wd['page']
+                            or (0 if other['x'] < other['pw'] / 2 else 1) != col
+                            or abs(other['y'] - wd['y']) >= 6
+                            or other['x'] <= wd['x']):
+                        continue
+                    if re.fullmatch(r'[0-9０-９](?:[，、,][0-9０-９])*', other['w']):
+                        digits = [d.translate(FW)
+                                  for d in re.findall(r'[0-9０-９]', other['w'])]
+                        if len(digits) == len(symbols):
+                            cands.append((other['x'], digits))
+                if cands:
+                    rows.append({'page': wd['page'], 'col': col, 'y': wd['y'],
+                                 'symbols': symbols,
+                                 'digits': min(cands)[1]})
+        if labels and len(rows) >= 3:
+            labels.sort(key=lambda e: (e['page'], e['col'], e['y']))
+            rows.sort(key=lambda e: (e['page'], e['col'], e['y']))
+            ans, label_idx, current = {}, -1, None
+            ok = True
+            for row in rows:
+                if row['symbols'][0] == 'ア':
+                    label_idx += 1
+                    if label_idx >= len(labels):
+                        ok = False
+                        break
+                    current = labels[label_idx]['q']
+                    ans[current] = {'answer': [], 'field': None, 'choices': 10}
+                if current is None:
+                    ok = False
+                    break
+                subs = ans[current]['answer']
+                expect = kana_order[len(subs):len(subs) + len(row['symbols'])]
+                if ''.join(row['symbols']) != expect:
+                    ok = False
+                    break
+                subs.extend({'sub': s, 'answer': d}
+                            for s, d in zip(row['symbols'], row['digits']))
+            if ok and ans and label_idx == len(labels) - 1:
+                return ans, 'kyotsu-table'
     # (b) 宅建式: 「問１ 問２ ... 問１０」の行と、その近くの正解番号だけの行
     # (宅建公式PDFでは間に空行が入るため数行先まで探す)
     lines = [ln.translate(FW) for ln in txt.splitlines()]
@@ -350,6 +418,15 @@ def detect_explanation(lines):
     if paired < max(len(q_starts), len(exp_starts)) * 0.8:
         return None
 
+    # 章ごとに番号が振り直される構成 (1から始まる連番の繰り返し) は
+    # 内部で通し番号に振り直す
+    q_seq = [p['start']['q'] for p in pairs]
+    if len(set(q_seq)) != len(q_seq) and q_seq[0] == 1 and all(
+            q_seq[i] == q_seq[i - 1] + 1 or q_seq[i] == 1
+            for i in range(1, len(q_seq))):
+        for i, p in enumerate(pairs):
+            p['start'] = dict(p['start'], q=i + 1)
+
     problems = []
     seen, dup = set(), []
     for p in pairs:
@@ -434,6 +511,7 @@ def _segments_between(start, end, page_sizes, last_page, head_y, lines):
                  and not FIELD_HEAD_RE.match(l['text'].strip())
                  and not APPENDIX_HEAD_RE.match(l['text'].strip())
                  and not TAIL_HEAD_RE.match(l['text'].strip())
+                 and not CHAPTER_HEAD_RE.match(l['text'].strip())
                  and not SECTION_BOUNDARY_RE.match(l['text'].strip())]
         if not above:
             end_page = end['page'] - 1
@@ -562,14 +640,13 @@ def detect_appendix_explanation(lines):
             headings.append({'page': ln['page'], 'y_pt': ln['y']})
         elif TAIL_HEAD_RE.match(text):
             tail_heads.append({'page': ln['page'], 'y_pt': ln['y']})
-    if len(entries) < 3:
+    if len(entries) < 3 or entries[0]['q'] != 1:
         return None
-    # 章ごとに番号が振り直される構成 (問1が繰り返される) は未対応
-    if any(entries[i]['q'] <= entries[i - 1]['q'] for i in range(1, len(entries))):
+    # 番号は連番か、章ごとに1から振り直される連番の繰り返しのみ受け付ける
+    if not all(entries[i]['q'] == entries[i - 1]['q'] + 1
+               or entries[i]['q'] == 1 for i in range(1, len(entries))):
         return None
-    max_q = entries[-1]['q']
-    if entries[0]['q'] != 1 or len(entries) < max_q * 0.8:
-        return None
+    max_q = len(entries)
     first_entry = entries[0]
     heading = None
     for h in headings:
@@ -579,24 +656,21 @@ def detect_appendix_explanation(lines):
     entry_pos = {_pos(e) for e in entries}
     starts_all = [s for s in detect_starts_lines(lines)
                   if _pos(s) < _pos(boundary) and _pos(s) not in entry_pos]
-    start_by_q, want = {}, 1
+    # 問題側も同じ番号列 (章ごとの振り直し含む) で順に対応付ける
+    matched, idx = {}, 0
     for s in starts_all:
-        if s['q'] == want and want <= max_q:
-            start_by_q[want] = s
-            want += 1
-    if len(start_by_q) < 3 or len(start_by_q) < max_q * 0.8:
+        if idx < len(entries) and s['q'] == entries[idx]['q']:
+            matched[idx] = dict(s, q=idx + 1)
+            idx += 1
+    if len(matched) < 3 or len(matched) < max_q * 0.8:
         return None
-    entry_by_q = {e['q']: e for e in entries}
     pairs, problems, answers, missing_answers = [], [], {}, []
-    for q in range(1, max_q + 1):
-        pairs.append({'start': start_by_q.get(q), 'exp': entry_by_q.get(q)})
-        if q not in start_by_q:
-            problems.append(f'問題が見つからない: 問{q}')
-        if q in entry_by_q:
-            answers[q] = {'answer': entry_by_q[q]['answer'], 'field': None}
-        else:
-            missing_answers.append(q)
-            problems.append(f'解説が見つからない問題: 問{q}')
+    for i, entry in enumerate(entries):
+        seq = i + 1
+        pairs.append({'start': matched.get(i), 'exp': entry})
+        if i not in matched:
+            problems.append(f'問題が見つからない: 通し{seq}問目')
+        answers[seq] = {'answer': entry['answer'], 'field': None}
     # 選択肢数 (問題ブロックの A〜D / 1)〜 行頭マーカーから推定)
     choices_by_q = {}
     sorted_lines = sorted(lines, key=lambda L: (L['page'], L['y']))
@@ -740,6 +814,193 @@ def compute_answer_explanation_segments(det, page_sizes, last_page, lines):
                       'exp_segments': _segments_between(
                           entry, after[0] if after else None,
                           page_sizes, last_page, head_y, lines)})
+    return plans
+
+
+# ---- 解説付きPDF (教科書レイアウト / 章ごと振り直し) ----
+# 型C (章ブロック型): 問題ヘッダ「N ★★ □□□」と解説ヘッダ「N ○/×」が
+# 章ごとにブロックで交互に載り、番号は章ごとに振り直される一問一答形式。
+# 型D (見出し交互型): 問題ページ (CHECK! 行が目印) と「解説」見出し+
+# 「正解 N」の解説ページが交互に載る教科書レイアウト (サイドバー付き)。
+# どちらも内部では通し番号に振り直して問題・解説・正解を対応付ける。
+TEXTBOOK_Q_RE = re.compile(r'^.{0,3}?([0-9０-９]{1,2})\s*★+\s*□*\s*$')
+TEXTBOOK_E_RE = re.compile(r'^([0-9０-９]{1,2})\s*([○×]).{0,2}$')
+CHAPTER_HEAD_RE = re.compile(r'^(?:Chapter|chapter|CHAPTER)\b')
+
+
+def _textbook_result(pairs, boundaries, answers, choices_by_q, problems):
+    missing = [p['start']['q'] for p in pairs
+               if p['start']['q'] not in answers]
+    return {'kind': 'textbook', 'pairs': pairs, 'boundaries': boundaries,
+            'answers': answers, 'choices_by_q': choices_by_q,
+            'missing_answers': missing, 'problems': problems,
+            'max_q': len(pairs)}
+
+
+def detect_textbook_explanation(lines):
+    """教科書レイアウト (章ブロック型/見出し交互型) の検出。戻り値: dict or None"""
+    if not lines:
+        return None
+    sorted_lines = sorted(lines, key=lambda L: (L['page'], L['y']))
+    boundaries = [{'page': ln['page'], 'y_pt': ln['y']} for ln in sorted_lines
+                  if ln['x'] < ln['pw'] * 0.35
+                  and CHAPTER_HEAD_RE.match(ln['text'].lstrip(' 　'))]
+
+    # 型C: 「N ★」問題ヘッダと「N ○/×」解説ヘッダ
+    q_heads, e_heads = [], []
+    for ln in sorted_lines:
+        if ln['x'] >= ln['pw'] * 0.3:
+            continue
+        text = ln['text'].strip()
+        m = TEXTBOOK_Q_RE.match(text)
+        if m and '□' in text:
+            q_heads.append({'n': int(m.group(1).translate(FW)),
+                            'page': ln['page'], 'y_pt': ln['y']})
+            continue
+        if '□' in text and re.match(r'^.{0,3}?★+□+$', text):
+            # 問題番号だけ少し下の別行に割れる教材がある
+            for nl in sorted_lines:
+                if (nl['page'] == ln['page'] and abs(nl['y'] - ln['y']) <= 6
+                        and nl['x'] < nl['pw'] * 0.3
+                        and re.fullmatch(r'[0-9０-９]{1,2}', nl['text'].strip())):
+                    q_heads.append({'n': int(nl['text'].strip().translate(FW)),
+                                    'page': ln['page'], 'y_pt': ln['y']})
+                    break
+            continue
+        m = TEXTBOOK_E_RE.match(text)
+        if m:
+            e_heads.append({'n': int(m.group(1).translate(FW)),
+                            'mark': m.group(2),
+                            'page': ln['page'], 'y_pt': ln['y']})
+    if len(q_heads) >= 5 and len(e_heads) >= 5 and q_heads[0]['n'] == 1:
+        paired = sum(1 for qh, eh in zip(q_heads, e_heads)
+                     if qh['n'] == eh['n'] and _pos(eh) > _pos(qh))
+        if paired >= max(len(q_heads), len(e_heads)) * 0.8:
+            pairs, answers, choices_by_q, problems = [], {}, {}, []
+            for i, qh in enumerate(q_heads):
+                seq = i + 1
+                eh = e_heads[i] if i < len(e_heads) else None
+                if eh and (eh['n'] != qh['n'] or _pos(eh) < _pos(qh)):
+                    problems.append(f'解説の番号が対応しない: 通し{seq}問目'
+                                    f"(問題{qh['n']} / 解説{eh['n']})")
+                    eh = None
+                if not eh:
+                    problems.append(f'解説が見つからない問題: 通し{seq}問目')
+                pairs.append({'start': {'q': seq, 'page': qh['page'],
+                                        'y_pt': qh['y_pt']},
+                              'exp': ({'page': eh['page'], 'y_pt': eh['y_pt']}
+                                      if eh else None)})
+                if eh:
+                    answers[seq] = {'answer': '1' if eh['mark'] == '○' else '2',
+                                    'field': None}
+                    choices_by_q[seq] = 2  # ○×の2択 (○=1、×=2)
+            if len(e_heads) > len(q_heads):
+                problems.append('対応する問題がない解説ヘッダ: '
+                                f'{len(e_heads) - len(q_heads)}件')
+            return _textbook_result(pairs, boundaries, answers,
+                                    choices_by_q, problems)
+
+    # 型D: CHECK! 行のある問題ページと「解説」見出しの解説ページが交互
+    checks, exp_heads = [], []
+    for ln in sorted_lines:
+        text = ln['text'].strip()
+        if 'CHECK!' in text and ln['x'] < ln['pw'] * 0.6:
+            checks.append({'page': ln['page'], 'y_pt': ln['y']})
+        elif text.replace(' ', '').replace('　', '') == '解説' \
+                and ln['x'] < ln['pw'] * 0.35:
+            exp_heads.append({'page': ln['page'], 'y_pt': ln['y']})
+    if len(checks) >= 2 and len(exp_heads) >= 2:
+        events = sorted([dict(c, kind='q') for c in checks] +
+                        [dict(e, kind='e') for e in exp_heads], key=_pos)
+        # 問題→解説の交互になっているか (解説が先に来る/連続する場合は対象外)
+        kinds = [ev['kind'] for ev in events]
+        if kinds[0] == 'q' and all(kinds[i] != kinds[i - 1]
+                                   for i in range(1, len(kinds))):
+            pairs, answers, choices_by_q, problems = [], {}, {}, []
+            for i, check in enumerate(checks):
+                seq = i + 1
+                exp = exp_heads[i] if i < len(exp_heads) else None
+                # 問題開始は CHECK! 行の少し上 (章タイトルを含む)
+                start = {'q': seq, 'page': check['page'],
+                         'y_pt': max(0, check['y_pt'] - 75)}
+                next_q = ({'page': checks[i + 1]['page'],
+                           'y_pt': max(0, checks[i + 1]['y_pt'] - 75)}
+                          if i + 1 < len(checks) else None)
+                if exp:
+                    block = ''.join(
+                        l['text'] for l in sorted_lines
+                        if _pos({'page': l['page'], 'y_pt': l['y']}) >= _pos(exp)
+                        and (next_q is None or
+                             _pos({'page': l['page'], 'y_pt': l['y']}) < _pos(next_q)))
+                    m = re.search(r'正解\s*([0-9０-９])', block)
+                    if m:
+                        answers[seq] = {'answer': m.group(1).translate(FW),
+                                        'field': None}
+                    else:
+                        problems.append(f'正解表記が見つからない: 通し{seq}問目')
+                else:
+                    problems.append(f'解説が見つからない問題: 通し{seq}問目')
+                # 選択肢数 (問題ブロックの行頭 １〜９ マーカーから推定。
+                # ページ番号等の単独数字を拾わないよう 1から連続する範囲だけ数える)
+                digit_marks = set()
+                for l in sorted_lines:
+                    lp = _pos({'page': l['page'], 'y_pt': l['y']})
+                    if lp < _pos(start):
+                        continue
+                    if exp and lp >= _pos(exp):
+                        break
+                    dm = re.match(r'\s*([1-9１-９])(?![0-9０-９])', l['text'])
+                    if dm:
+                        digit_marks.add(int(dm.group(1).translate(FW)))
+                digit_max = 0
+                while digit_max + 1 in digit_marks:
+                    digit_max += 1
+                if digit_max >= 2:
+                    choices_by_q[seq] = digit_max
+                pairs.append({'start': start,
+                              'exp': ({'page': exp['page'],
+                                       'y_pt': exp['y_pt']} if exp else None)})
+            if answers:
+                return _textbook_result(pairs, boundaries, answers,
+                                        choices_by_q, problems)
+    return None
+
+
+def compute_textbook_segments(det, page_sizes, last_page, lines):
+    """教科書レイアウトの切り出し区間。戻り値: [{q, segments, exp_segments}]"""
+    top_margin = 16 * 72 / 200
+    all_y = [s['y_pt'] for p in det['pairs']
+             for s in (p['start'], p['exp']) if s]
+    head_y = min(120 * 72 / 200, max(0, min(all_y) - top_margin))
+    plans = []
+    for i, pair in enumerate(det['pairs']):
+        next_q = det['pairs'][i + 1]['start'] if i + 1 < len(det['pairs']) else None
+        # 章見出しが問題直上にある場合は問題画像に含める
+        q_start = pair['start']
+        for b in det['boundaries']:
+            if (b['page'] == q_start['page'] and b['y_pt'] < q_start['y_pt']
+                    and q_start['y_pt'] - b['y_pt'] < 90):
+                q_start = {'page': b['page'], 'y_pt': b['y_pt']}
+        q_ends = sorted([e for e in [pair['exp'], next_q]
+                         + [b for b in det['boundaries']
+                            if _pos(b) > _pos(pair['start'])]
+                         if e and _pos(e) > _pos(pair['start'])], key=_pos)
+        segments = _segments_between(q_start, q_ends[0] if q_ends else None,
+                                     page_sizes, last_page, head_y, lines)
+        exp_segments = None
+        if pair['exp']:
+            next_exp = det['pairs'][i + 1]['exp'] \
+                if i + 1 < len(det['pairs']) else None
+            e_ends = sorted([e for e in [next_q, next_exp]
+                             + [b for b in det['boundaries']
+                                if _pos(b) > _pos(pair['exp'])]
+                             if e and _pos(e) > _pos(pair['exp'])], key=_pos)
+            exp_segments = _segments_between(pair['exp'],
+                                             e_ends[0] if e_ends else None,
+                                             page_sizes, last_page, head_y,
+                                             lines)
+        plans.append({'q': pair['start']['q'], 'segments': segments,
+                      'exp_segments': exp_segments})
     return plans
 
 
@@ -1099,11 +1360,13 @@ def main():
         with Image.open(path) as im:
             page_sizes.append((im.width * 72 / args.dpi, im.height * 72 / args.dpi))
 
-    # 解説付きPDFを先に判定する (交互型 -> 別冊型 -> 通常型の順)
+    # 解説付きPDFを先に判定する (交互型 -> 別冊型 -> 教科書型 -> 通常型の順)
     lines = get_lines(args.qs)
     det = detect_explanation(lines) if lines else None
     appendix = None if det else (detect_appendix_explanation(lines) if lines else None)
-    exp_det = det or appendix
+    textbook = None if (det or appendix) else \
+        (detect_textbook_explanation(lines) if lines else None)
+    exp_det = det or appendix or textbook
     # 解答PDF側が「(N) ─ 解答 X+解説」の別ファイル型かどうか
     ans_lines = get_lines(args.ans) if args.ans else None
     ans_exp = None
@@ -1112,7 +1375,8 @@ def main():
     explanation_report = None
     ans_exp_plans = []
     if exp_det:
-        mode = 'explanation' if det else 'explanation-appendix'
+        mode = ('explanation' if det else
+                'explanation-appendix' if appendix else 'explanation-textbook')
         starts = [dict(pair['start'], exp=bool(pair['exp']),
                        choices=exp_det['choices_by_q'].get(pair['start']['q']))
                   for pair in exp_det['pairs'] if pair['start']]
@@ -1130,7 +1394,9 @@ def main():
         ans_style = mode
         plans = (compute_explanation_segments(exp_det, page_sizes, args.last_page, lines)
                  if det else
-                 compute_appendix_segments(exp_det, page_sizes, args.last_page, lines))
+                 compute_appendix_segments(exp_det, page_sizes, args.last_page, lines)
+                 if appendix else
+                 compute_textbook_segments(exp_det, page_sizes, args.last_page, lines))
         print(f'{mode} mode: {len(starts)} questions, '
               f"{sum(1 for pair in exp_det['pairs'] if pair['exp'])} explanations, "
               f"answers {len(exp_det['answers'])}, problems: {problems}")
@@ -1223,7 +1489,7 @@ def main():
     exp_crops = [c for c in all_crops if c['name'].startswith('e')]
     if exp_det:
         explanation_report = {
-            'kind': 'interleaved' if det else 'appendix',
+            'kind': exp_det.get('kind') or 'interleaved',
             'detected': sum(1 for pair in exp_det['pairs'] if pair['exp']),
             'missing_answers': exp_det['missing_answers'],
             'empty_exp_crops': [c['q'] for c in exp_crops if 'error' in c],
@@ -1241,6 +1507,8 @@ def main():
             entry['exp'] = f'images/e{q:02d}.jpg'
         if s.get('choices'):
             entry['choices'] = s['choices']
+        elif q in answers and answers[q].get('choices'):
+            entry['choices'] = answers[q]['choices']
         if q in answers:
             entry['answer'] = answers[q]['answer']
             f = answers[q]['field']
